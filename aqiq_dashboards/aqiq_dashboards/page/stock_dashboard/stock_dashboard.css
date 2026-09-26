@@ -151,12 +151,12 @@
 .aqd-tone-amber { --aqd-tone: var(--aqd-amber); }
 .aqd-kpi-label { font-size: 11px; font-weight: 700; color: var(--aqd-muted); text-transform: uppercase; letter-spacing: 0.06em; position: relative; z-index: 1; }
 .aqd-kpi-value { font-size: 24px; font-weight: 800; margin: 8px 0 6px; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; white-space: nowrap; position: relative; z-index: 1; }
-.aqd-kpi-foot { font-size: 12px; color: var(--aqd-muted); position: relative; z-index: 1; max-width: 70%; }
+.aqd-kpi-foot { font-size: 12px; color: var(--aqd-muted); position: relative; z-index: 1; }
 .aqd-delta { font-weight: 700; margin-right: 5px; }
 .aqd-delta.good { color: var(--aqd-green); }
 .aqd-delta.bad { color: var(--aqd-red); }
 .aqd-delta.flat { color: var(--aqd-muted); }
-.aqd-spark { position: absolute; right: 0; bottom: 0; width: 46%; height: 44px; opacity: 0.9; }
+.aqd-spark { display: block; width: calc(100% + 36px); height: 30px; margin: 10px -18px -14px; opacity: 0.9; }
 .aqd-spark .line { fill: none; stroke: var(--aqd-tone, var(--aqd-blue)); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .aqd-spark .area { fill: var(--aqd-tone, var(--aqd-blue)); opacity: 0.1; }
 
@@ -329,3 +329,14 @@
 .aqd-link-card .t span { color: var(--aqd-blue); }
 .aqd-link-card .d { font-size: 12px; color: var(--aqd-muted); margin-top: 4px; }
 @media (max-width: 991px) { .aqd-links { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ---------- VAT summary ---------- */
+.aqd-vat { display: grid; gap: 4px; }
+.aqd-vat-row { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--aqd-grid); font-size: 13px; }
+.aqd-vat-row b { font-variant-numeric: tabular-nums; }
+.aqd-vat-row.total { border-bottom: 0; font-size: 15px; font-weight: 800; padding-top: 14px; }
+.aqd-vat-row.total.due b { color: var(--aqd-red); }
+.aqd-vat-row.total.refund b { color: var(--aqd-green); }
+.aqd-gauges.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.aqd-gauge-stat { font-size: 12px; color: var(--aqd-muted); margin-top: 6px; }
+.aqd-gauge-stat b { color: var(--aqd-text); }

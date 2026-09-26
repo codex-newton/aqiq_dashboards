@@ -9,13 +9,12 @@
 # Income / expenses: GL Entry on Income and Expense accounts in the period,
 #   excluding Period Closing Vouchers.
 # Cash & bank: GL balance of Bank and Cash accounts as at the To date.
-# Withholding: amounts posted to withholding accounts, i.e. accounts on any Tax
-#   Withholding Category for the company, or whose name contains "withholding" /
-#   "WHT". Sources: Payment Entry deductions and advance taxes, and tax rows on
-#   Sales and Purchase Invoices.
+# P&L breakdown: cost of goods sold = Expense accounts of type "Cost of Goods Sold".
+# VAT position: output tax on Sales Invoices vs input tax on Purchase Invoices.
+# Cash outlook: open invoice balances by due date over the next 30 days.
 
 import frappe
-from frappe.utils import date_diff, flt
+from frappe.utils import add_days, date_diff, flt
 
 from aqiq_dashboards.api.utils import (
 	TOP_N,
@@ -25,6 +24,8 @@ from aqiq_dashboards.api.utils import (
 	fold_trend,
 	parse_range,
 	previous_range,
+	trend_grain,
+	trend_scope,
 )
 
 # labels are translated on the client
@@ -47,19 +48,19 @@ def get_dashboard_data(company, from_date, to_date, period="Monthly", refresh=0,
 
 def build(f, period):
 	company, from_date, to_date = f.company, f.from_date, f.to_date
-	prev_from, prev_to = previous_range(from_date, to_date)
+	prev_from, prev_to = previous_range(from_date, to_date, period)
+	tf = trend_scope(f, period)
+	grain = trend_grain(period, tf.from_date, tf.to_date)
 
 	pl = pl_by_date(company, from_date, to_date)
 	prev_pl = pl_totals(company, prev_from, prev_to)
 	cash = cash_by_date(company, from_date, to_date)
 	prev_collected = collected_total(company, prev_from, prev_to)
+	trend_pl = pl if tf is f else pl_by_date(company, tf.from_date, tf.to_date)
+	trend_cash = cash if tf is f else cash_by_date(company, tf.from_date, tf.to_date)
 
 	debtors = open_by_party(company, "Customer", "Receivable", to_date)
 	creditors = open_by_party(company, "Supplier", "Payable", to_date)
-
-	wh_accounts = withholding_accounts(company)
-	wh_customers = withholding_by_party(company, from_date, to_date, wh_accounts, "Customer")
-	wh_suppliers = withholding_by_party(company, from_date, to_date, wh_accounts, "Supplier")
 
 	income = sum(flt(r.income) for r in pl)
 	expense = sum(flt(r.expense) for r in pl)
@@ -67,6 +68,8 @@ def build(f, period):
 	receivable_overdue = sum(d.overdue for d in debtors)
 	payable = sum(c.outstanding for c in creditors)
 	collected = sum(flt(r.received) for r in cash)
+	vat = vat_position(company, from_date, to_date)
+	prev_vat = vat_position(company, prev_from, prev_to)
 
 	return {
 		"currency": company_currency(company),
@@ -88,23 +91,153 @@ def build(f, period):
 			"collected": collected,
 			"collected_prev": prev_collected,
 			"paid_out": sum(flt(r.paid) for r in cash),
-			"wh_customers": sum(flt(w.amount) for w in wh_customers),
-			"wh_suppliers": sum(flt(w.amount) for w in wh_suppliers),
-			"wh_configured": bool(wh_accounts),
+			"vat_net": vat["net"],
+			"vat_net_prev": prev_vat["net"],
+			"vat_output": vat["output"],
+			"vat_input": vat["input"],
 		},
-		"pl_trend": fold_trend(pl, "posting_date", {"income": "income", "expense": "expense", "profit": "profit"},
-			from_date, to_date, period),
-		"cash_trend": fold_trend(cash, "posting_date", {"received": "received", "paid": "paid"},
-			from_date, to_date, period),
+		"pl_trend": fold_trend(trend_pl, "posting_date", {"income": "income", "expense": "expense", "profit": "profit"},
+			tf.from_date, tf.to_date, grain),
+		"cash_trend": fold_trend(trend_cash, "posting_date", {"received": "received", "paid": "paid"},
+			tf.from_date, tf.to_date, grain),
+		"vat_trend": fold_trend(vat_by_date(company, tf.from_date, tf.to_date), "posting_date",
+			{"output": "output", "input": "input", "net": "net"}, tf.from_date, tf.to_date, grain),
+		"pnl": pnl_breakdown(company, from_date, to_date, income, expense),
+		"cash_accounts": cash_by_account(company, to_date),
+		"payment_modes": collections_by_mode(company, from_date, to_date),
+		"outlook": cash_outlook(company, to_date),
 		"receivable_aging": aging_totals(debtors),
 		"payable_aging": aging_totals(creditors),
 		"top_debtors": with_customer_context(company, from_date, to_date, top_parties(debtors, "Customer")),
 		"top_creditors": top_parties(creditors, "Supplier"),
 		"top_customers": top_customers_by_sales(company, from_date, to_date, debtors),
 		"expense_heads": expense_heads(company, from_date, to_date),
-		"wh_customers": wh_customers[:TOP_N],
-		"wh_suppliers": wh_suppliers[:TOP_N],
 	}
+
+
+# ---------- P&L breakdown, VAT, cash ----------
+
+
+def pnl_breakdown(company, from_date, to_date, income, expense):
+	"""Revenue -> cost of goods sold -> gross profit -> operating expenses -> net profit."""
+	cogs = flt(frappe.db.sql(
+		"""
+		SELECT SUM(gle.debit - gle.credit)
+		FROM `tabGL Entry` gle
+		INNER JOIN `tabAccount` acc ON acc.name = gle.account
+		WHERE gle.company = %(company)s AND gle.is_cancelled = 0
+			AND gle.posting_date BETWEEN %(from_date)s AND %(to_date)s
+			AND gle.voucher_type != 'Period Closing Voucher'
+			AND acc.root_type = 'Expense' AND acc.account_type = 'Cost of Goods Sold'
+		""",
+		{"company": company, "from_date": from_date, "to_date": to_date},
+	)[0][0])
+	gross = income - cogs
+	return {
+		"revenue": income,
+		"cogs": cogs,
+		"gross_profit": gross,
+		"gross_margin": (gross / income * 100) if income else 0,
+		"operating_expenses": expense - cogs,
+		"net_profit": income - expense,
+	}
+
+
+VAT_SQL = """
+	SELECT posting_date, SUM(output) AS output, SUM(input) AS input, SUM(output) - SUM(input) AS net
+	FROM (
+		SELECT posting_date, base_total_taxes_and_charges AS output, 0 AS input
+		FROM `tabSales Invoice`
+		WHERE docstatus = 1 AND company = %(company)s AND posting_date BETWEEN %(from_date)s AND %(to_date)s
+		UNION ALL
+		SELECT posting_date, 0, base_taxes_and_charges_added
+		FROM `tabPurchase Invoice`
+		WHERE docstatus = 1 AND company = %(company)s AND posting_date BETWEEN %(from_date)s AND %(to_date)s
+	) t
+"""
+
+
+def vat_by_date(company, from_date, to_date):
+	return frappe.db.sql(f"{VAT_SQL} GROUP BY posting_date",
+		{"company": company, "from_date": from_date, "to_date": to_date}, as_dict=True)
+
+
+def vat_position(company, from_date, to_date):
+	"""Output tax charged on sales vs input tax paid on purchases (credit / debit notes net off)."""
+	row = frappe.db.sql(VAT_SQL, {"company": company, "from_date": from_date, "to_date": to_date}, as_dict=True)[0]
+	return {"output": flt(row.output), "input": flt(row.input), "net": flt(row.net)}
+
+
+def cash_by_account(company, to_date):
+	return frappe.db.sql(
+		"""
+		SELECT acc.name AS account, acc.account_name, acc.account_type, SUM(gle.debit - gle.credit) AS balance
+		FROM `tabGL Entry` gle
+		INNER JOIN `tabAccount` acc ON acc.name = gle.account
+		WHERE gle.company = %(company)s AND gle.is_cancelled = 0 AND gle.posting_date <= %(to_date)s
+			AND acc.account_type IN ('Bank', 'Cash')
+		GROUP BY acc.name, acc.account_name, acc.account_type
+		HAVING ABS(SUM(gle.debit - gle.credit)) > 0.005
+		ORDER BY balance DESC
+		""",
+		{"company": company, "to_date": to_date},
+		as_dict=True,
+	)
+
+
+def collections_by_mode(company, from_date, to_date):
+	rows = frappe.db.sql(
+		"""
+		SELECT IFNULL(NULLIF(mode_of_payment, ''), 'Not set') AS label, SUM(base_received_amount) AS value
+		FROM `tabPayment Entry`
+		WHERE docstatus = 1 AND company = %(company)s AND payment_type = 'Receive'
+			AND posting_date BETWEEN %(from_date)s AND %(to_date)s
+		GROUP BY label
+		ORDER BY value DESC
+		""",
+		{"company": company, "from_date": from_date, "to_date": to_date},
+		as_dict=True,
+	)
+	return {"labels": [r.label for r in rows], "values": [flt(r.value, 2) for r in rows]}
+
+
+OUTLOOK_BANDS = (("Overdue", None, 0), ("Next 7 days", 1, 7), ("8–14 days", 8, 14), ("15–21 days", 15, 21), ("22–30 days", 22, 30))
+
+
+def cash_outlook(company, to_date):
+	"""Money due in (open receivables) and out (open payables) by due date, as at to_date."""
+	out = {"labels": [b[0] for b in OUTLOOK_BANDS], "in": [], "out": []}
+	for key, party_type, account_type in (("in", "Customer", "Receivable"), ("out", "Supplier", "Payable")):
+		values = {"company": company, "party_type": party_type, "account_type": account_type, "to_date": to_date}
+		ple_where = """
+			company = %(company)s AND party_type = %(party_type)s AND account_type = %(account_type)s
+			AND delinked = 0 AND posting_date <= %(to_date)s
+		"""
+		total = flt(frappe.db.sql(f"SELECT SUM(amount) FROM `tabPayment Ledger Entry` WHERE {ple_where}", values)[0][0])
+		values["sign"] = -1 if total < 0 else 1
+		values["end"] = add_days(to_date, 30)
+		row = frappe.db.sql(
+			f"""
+			SELECT
+				SUM(CASE WHEN v.due < 1 THEN v.bal ELSE 0 END) AS b0,
+				SUM(CASE WHEN v.due BETWEEN 1 AND 7 THEN v.bal ELSE 0 END) AS b1,
+				SUM(CASE WHEN v.due BETWEEN 8 AND 14 THEN v.bal ELSE 0 END) AS b2,
+				SUM(CASE WHEN v.due BETWEEN 15 AND 21 THEN v.bal ELSE 0 END) AS b3,
+				SUM(CASE WHEN v.due BETWEEN 22 AND 30 THEN v.bal ELSE 0 END) AS b4
+			FROM (
+				SELECT SUM(amount) * %(sign)s AS bal,
+					DATEDIFF(COALESCE(MAX(due_date), MIN(posting_date)), %(to_date)s) AS due
+				FROM `tabPayment Ledger Entry`
+				WHERE {ple_where}
+				GROUP BY party, against_voucher_type, against_voucher_no
+				HAVING SUM(amount) * %(sign)s > 0.005
+			) v
+			""",
+			values,
+			as_dict=True,
+		)[0]
+		out[key] = [flt(row[f"b{i}"], 2) for i in range(len(OUTLOOK_BANDS))]
+	return out
 
 
 # ---------- ratios ----------
@@ -381,81 +514,4 @@ def top_customers_by_sales(company, from_date, to_date, debtors, top=TOP_N):
 	owed = {d.party: flt(d.outstanding) for d in debtors}
 	for r in rows:
 		r.outstanding = owed.get(r.customer, 0)
-	return rows
-
-
-# ---------- withholding ----------
-
-
-def withholding_accounts(company):
-	accounts = set(frappe.get_all("Tax Withholding Account", filters={"company": company}, pluck="account"))
-	accounts.update(
-		frappe.db.sql_list(
-			"""
-			SELECT name FROM `tabAccount`
-			WHERE company = %(company)s AND is_group = 0
-				AND (account_name LIKE '%%withholding%%' OR account_name LIKE '%%WHT%%')
-			""",
-			{"company": company},
-		)
-	)
-	return tuple(a for a in accounts if a)
-
-
-def withholding_by_party(company, from_date, to_date, accounts, party_type):
-	"""Customer side: tax customers withheld when paying us.
-	Supplier side: tax we withheld from suppliers. Grouped per party in SQL."""
-	if not accounts:
-		return []
-
-	values = {"company": company, "from_date": from_date, "to_date": to_date,
-		"accounts": accounts, "party_type": party_type}
-	parts = [
-		"""SELECT pe.party, pe.name AS voucher, ped.amount AS amount
-		FROM `tabPayment Entry Deduction` ped
-		INNER JOIN `tabPayment Entry` pe ON pe.name = ped.parent
-		WHERE pe.docstatus = 1 AND pe.company = %(company)s AND pe.party_type = %(party_type)s
-			AND pe.posting_date BETWEEN %(from_date)s AND %(to_date)s AND ped.account IN %(accounts)s""",
-	]
-	if frappe.db.table_exists("Advance Taxes and Charges"):
-		parts.append(
-			"""SELECT pe.party, pe.name, atc.base_tax_amount
-			FROM `tabAdvance Taxes and Charges` atc
-			INNER JOIN `tabPayment Entry` pe ON pe.name = atc.parent AND atc.parenttype = 'Payment Entry'
-			WHERE pe.docstatus = 1 AND pe.company = %(company)s AND pe.party_type = %(party_type)s
-				AND pe.posting_date BETWEEN %(from_date)s AND %(to_date)s AND atc.account_head IN %(accounts)s"""
-		)
-	if party_type == "Customer":
-		parts.append(
-			"""SELECT si.customer, si.name, stc.base_tax_amount_after_discount_amount
-			FROM `tabSales Taxes and Charges` stc
-			INNER JOIN `tabSales Invoice` si ON si.name = stc.parent AND stc.parenttype = 'Sales Invoice'
-			WHERE si.docstatus = 1 AND si.company = %(company)s
-				AND si.posting_date BETWEEN %(from_date)s AND %(to_date)s AND stc.account_head IN %(accounts)s"""
-		)
-	else:
-		parts.append(
-			"""SELECT pi.supplier, pi.name, ptc.base_tax_amount_after_discount_amount
-			FROM `tabPurchase Taxes and Charges` ptc
-			INNER JOIN `tabPurchase Invoice` pi ON pi.name = ptc.parent AND ptc.parenttype = 'Purchase Invoice'
-			WHERE pi.docstatus = 1 AND pi.company = %(company)s
-				AND pi.posting_date BETWEEN %(from_date)s AND %(to_date)s AND ptc.account_head IN %(accounts)s"""
-		)
-
-	rows = frappe.db.sql(
-		f"""
-		SELECT w.party, SUM(ABS(w.amount)) AS amount, COUNT(DISTINCT w.voucher) AS docs
-		FROM ({" UNION ALL ".join(parts)}) w
-		GROUP BY w.party
-		ORDER BY amount DESC
-		""",
-		values,
-		as_dict=True,
-	)
-	if rows:
-		name_field = "customer_name" if party_type == "Customer" else "supplier_name"
-		names = dict(frappe.get_all(party_type, filters={"name": ["in", [r.party for r in rows[:TOP_N]]]},
-			fields=["name", name_field], as_list=True))
-		for r in rows:
-			r.party_name = names.get(r.party) or r.party
 	return rows

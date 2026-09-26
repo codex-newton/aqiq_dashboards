@@ -27,11 +27,20 @@ aqiq_dashboards.quarter_start = function () {
 	return frappe.datetime.obj_to_str(new Date(t.getFullYear(), m, 1));
 };
 
+/** Each toggle selects the current period up to today. */
 aqiq_dashboards.PERIOD_PRESETS = {
-	Daily: () => [frappe.datetime.add_days(frappe.datetime.get_today(), -29), frappe.datetime.get_today()],
-	Monthly: () => [frappe.datetime.add_months(frappe.datetime.month_start(), -11), frappe.datetime.get_today()],
-	Quarterly: () => [frappe.datetime.add_months(aqiq_dashboards.quarter_start(), -9), frappe.datetime.get_today()],
-	Annually: () => [frappe.datetime.add_months(frappe.datetime.year_start(), -48), frappe.datetime.get_today()],
+	Daily: () => [frappe.datetime.get_today(), frappe.datetime.get_today()],
+	Monthly: () => [frappe.datetime.month_start(), frappe.datetime.get_today()],
+	Quarterly: () => [aqiq_dashboards.quarter_start(), frappe.datetime.get_today()],
+	Annually: () => [frappe.datetime.year_start(), frappe.datetime.get_today()],
+};
+
+aqiq_dashboards.COMPARE_LABELS = {
+	Daily: "vs yesterday",
+	Monthly: "vs same days last month",
+	Quarterly: "vs same days last quarter",
+	Annually: "vs same days last year",
+	Custom: "vs previous period",
 };
 
 aqiq_dashboards.ICONS = {
@@ -82,11 +91,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 		this.make_filters();
 		this.bind();
 
-		const [from, to] = aqiq_dashboards.PERIOD_PRESETS[this.period]();
-		this._suspend = true;
-		this.fields.from_date.set_value(from);
-		this.fields.to_date.set_value(to);
-		this._suspend = false;
+		this.set_range(...aqiq_dashboards.PERIOD_PRESETS[this.period]());
 		this.show();
 	}
 
@@ -147,9 +152,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 	}
 
 	make_filters() {
-		const on_change = () => {
-			if (!this._suspend) this.auto_refresh();
-		};
+		this.state = { from_date: null, to_date: null };
 		this.fields = {};
 		[
 			{ fieldname: "company", fieldtype: "Link", options: "Company", placeholder: __("Company") },
@@ -157,15 +160,55 @@ aqiq_dashboards.Dashboard = class Dashboard {
 			{ fieldname: "to_date", fieldtype: "Date", placeholder: __("To") },
 			...this.cfg.filters.map((df) => Object.assign({ placeholder: df.label }, df)),
 		].forEach((df) => {
-			this.fields[df.fieldname] = frappe.ui.form.make_control({
+			const control = frappe.ui.form.make_control({
 				parent: this.$root.find(`[data-control="${df.fieldname}"]`),
-				df: Object.assign({}, df, { label: "", change: on_change }),
+				df: Object.assign({}, df, { label: "", change: () => this.on_field_change(df.fieldname) }),
 				render_input: true,
 			});
+			this.fields[df.fieldname] = control;
 		});
 		this._suspend = true;
 		this.fields.company.set_value(frappe.defaults.get_user_default("Company") || "");
 		this._suspend = false;
+	}
+
+	/** A field changed. Dates typed by hand make the period Custom; programmatic sets are ignored. */
+	on_field_change(fieldname) {
+		if (this._suspend) return;
+		if (fieldname === "from_date" || fieldname === "to_date") {
+			const value = this.fields[fieldname].get_value();
+			if (!value || value === this.state[fieldname]) return; // echo of our own set_value
+			this.state[fieldname] = value;
+			this.set_period_button("Custom");
+		}
+		this.auto_refresh();
+	}
+
+	/** Set the date range held by the dashboard (the source of truth) and show it in the controls. */
+	set_range(from, to) {
+		this.state.from_date = from;
+		this.state.to_date = to;
+		this._suspend = true;
+		this.fields.from_date.set_value(from);
+		this.fields.to_date.set_value(to);
+		this._suspend = false;
+	}
+
+	set_period_button(period) {
+		this.period = period;
+		this.$root.find("[data-period]").removeClass("active");
+		if (period !== "Custom") this.$root.find(`[data-period="${period}"]`).addClass("active");
+	}
+
+	compare_label() {
+		return __(aqiq_dashboards.COMPARE_LABELS[this.period] || aqiq_dashboards.COMPARE_LABELS.Custom);
+	}
+
+	/** Subtitle suffix for trend charts, which break the period down one level finer. */
+	trend_label() {
+		const grain = { Daily: __("by day"), Weekly: __("by week"), Monthly: __("by month"), Quarterly: __("by quarter"), Annually: __("by year") };
+		const g = this.data && (this.data.trend || this.data.pl_trend || this.data.pulse || {}).grain;
+		return this.period === "Daily" ? __("last 14 days") : grain[g] || "";
 	}
 
 	bind() {
@@ -187,6 +230,9 @@ aqiq_dashboards.Dashboard = class Dashboard {
 		Object.entries(this.fields).forEach(([k, f]) => {
 			out[k] = f.get_value() || null;
 		});
+		// dates come from the dashboard's own state, never read back from the controls
+		out.from_date = this.state.from_date;
+		out.to_date = this.state.to_date;
 		return out;
 	}
 
@@ -198,13 +244,8 @@ aqiq_dashboards.Dashboard = class Dashboard {
 	}
 
 	apply_period(period) {
-		this.period = period;
-		this.$root.find("[data-period]").removeClass("active").filter(`[data-period="${period}"]`).addClass("active");
-		const [from, to] = aqiq_dashboards.PERIOD_PRESETS[period]();
-		this._suspend = true;
-		this.fields.from_date.set_value(from);
-		this.fields.to_date.set_value(to);
-		this._suspend = false;
+		this.set_period_button(period);
+		this.set_range(...aqiq_dashboards.PERIOD_PRESETS[period]());
 		this.refresh();
 	}
 
@@ -213,13 +254,13 @@ aqiq_dashboards.Dashboard = class Dashboard {
 		const ro = frappe.route_options;
 		if (ro && Object.keys(ro).some((k) => this.fields[k] || k === "period")) {
 			frappe.route_options = null;
-			if (ro.period && aqiq_dashboards.PERIOD_PRESETS[ro.period]) {
-				this.period = ro.period;
-				this.$root.find("[data-period]").removeClass("active").filter(`[data-period="${ro.period}"]`).addClass("active");
-			}
+			this.set_period_button(ro.period && (aqiq_dashboards.PERIOD_PRESETS[ro.period] || ro.period === "Custom") ? ro.period : this.period);
 			this._suspend = true;
-			Object.entries(ro).forEach(([k, v]) => this.fields[k] && this.fields[k].set_value(v));
+			Object.entries(ro).forEach(([k, v]) => {
+				if (this.fields[k] && k !== "from_date" && k !== "to_date") this.fields[k].set_value(v);
+			});
 			this._suspend = false;
+			if (ro.from_date && ro.to_date) this.set_range(ro.from_date, ro.to_date);
 			return this.refresh();
 		}
 		if (!this.data) this.refresh();
@@ -233,8 +274,8 @@ aqiq_dashboards.Dashboard = class Dashboard {
 			return;
 		}
 		const f = this.get_filters();
-		if (!f.company || !f.from_date || !f.to_date) {
-			// dates are set asynchronously by the controls; try again shortly
+		if (!f.company) {
+			// the company control fills asynchronously on first load; try again shortly
 			clearTimeout(this._retry);
 			this._retry = setTimeout(() => this.refresh(force), 300);
 			return;
@@ -274,6 +315,11 @@ aqiq_dashboards.Dashboard = class Dashboard {
 	safe_render() {
 		try {
 			this.render();
+			this.$root.find("[data-trend-sub]").each((_i, el) => {
+				const base = $(el).attr("data-trend-sub");
+				const extra = this.trend_label();
+				$(el).text(extra ? `${base} · ${extra}` : base);
+			});
 		} catch (e) {
 			console.error(e); // eslint-disable-line no-console
 			this.show_error(`${__("Something went wrong drawing this dashboard")}: ${this.esc(e.message)}`);
@@ -376,11 +422,11 @@ aqiq_dashboards.Dashboard = class Dashboard {
 	}
 
 	delta(curr, prev, higher_is_good = true) {
-		if (!prev) return `<span class="aqd-delta flat">—</span>${__("no prior data")}`;
+		if (!prev) return `<span class="aqd-delta flat">—</span>${__("nothing to compare")} ${this.compare_label().replace(/^vs /, "")}`;
 		const change = ((curr - prev) / Math.abs(prev)) * 100;
 		const up = change >= 0;
 		const cls = Math.abs(change) < 0.05 ? "flat" : up === higher_is_good ? "good" : "bad";
-		return `<span class="aqd-delta ${cls}">${up ? "▲" : "▼"} ${Math.abs(change).toFixed(1)}%</span>${__("vs previous")}`;
+		return `<span class="aqd-delta ${cls}">${up ? "▲" : "▼"} ${Math.abs(change).toFixed(1)}%</span>${this.compare_label()}`;
 	}
 
 	empty(msg) {
@@ -389,7 +435,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 
 	// ---------- layout blocks ----------
 
-	card(key, title, sub, { chart = false, actions = "", height = 300, cls = "" } = {}) {
+	card(key, title, sub, { chart = false, actions = "", height = 300, cls = "", trend = false } = {}) {
 		const body = chart
 			? `<div class="aqd-chart" style="height:${height}px"><canvas data-chart="${key}"></canvas></div><div data-legend="${key}"></div>`
 			: `<div data-section="${key}"></div>`;
@@ -398,7 +444,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 				<div class="aqd-card-head">
 					<div>
 						<div class="aqd-title">${title}</div>
-						${sub ? `<div class="aqd-sub" data-sub="${key}">${sub}</div>` : ""}
+						${sub ? `<div class="aqd-sub" data-sub="${key}" ${trend ? `data-trend-sub="${this.esc(sub)}"` : ""}>${sub}</div>` : ""}
 					</div>
 					${actions}
 				</div>
@@ -552,7 +598,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 	}
 
 	/** Ranked horizontal bars. rows -> label(r), value(r); click(r) opens a record. */
-	hbar(key, rows, { label, value, color, format, click, empty_message, sub } = {}) {
+	hbar(key, rows, { label, value, color, colors, format, click, empty_message, sub } = {}) {
 		if (!rows || !rows.length) return this._no_data(key, empty_message);
 		const fmt = format || ((v) => this.money(v));
 		const labels = rows.map((r) => {
@@ -568,7 +614,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 
 		this._chart(key, {
 			type: "bar",
-			data: { labels, datasets: [{ data, backgroundColor: col, borderRadius: 5, barThickness: 18 }] },
+			data: { labels, datasets: [{ data, backgroundColor: colors ? rows.map(colors) : col, borderRadius: 5, barThickness: 18 }] },
 			options: {
 				indexAxis: "y",
 				maintainAspectRatio: false,
@@ -680,8 +726,8 @@ aqiq_dashboards.Dashboard = class Dashboard {
 	}
 
 	/** Gauge tiles: [{ label, value, max, text, hint, state }] */
-	gauges(key, tiles) {
-		this.section(key).html(`<div class="aqd-gauges">${tiles.map((t) => `
+	gauges(key, tiles, { cols } = {}) {
+		this.section(key).html(`<div class="aqd-gauges ${cols ? `cols-${cols}` : ""}">${tiles.map((t) => `
 			<div class="aqd-gauge-tile ${t.state || ""}">
 				${this.gauge(t.value, t.max, t.state, t.text)}
 				<div class="aqd-gauge-label">${t.label}</div>
@@ -860,7 +906,7 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 			<div class="aqd-hero" data-section="hero"></div>
 			<div class="aqd-kpis"></div>
 			<div class="aqd-grid aqd-grid-2-1">
-				${this.card("pulse", __("Business Pulse"), __("Sales and purchases (incl. VAT) with net profit"), { chart: true, height: 330 })}
+				${this.card("pulse", __("Business Pulse"), __("Sales and purchases (incl. VAT) with net profit"), { chart: true, height: 330, trend: true })}
 				${this.card("attention", `${__("Needs Attention")}<span class="aqd-count" data-count="attention" hidden></span>`, __("What to look at first"))}
 			</div>
 			${this.card("ratios", __("Health Indicators"), __("Cash cycle, margins and stock cover for the period"))}
@@ -880,7 +926,7 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 			</div>
 			<div class="aqd-grid aqd-grid-1-1">
 				${this.card("debtors", __("Largest Debtors"), __("Outstanding as at the To date"), { chart: true })}
-				${this.card("cash", __("Cash Flow"), __("Collections vs payments"), { chart: true, height: 260 })}
+				${this.card("cash", __("Cash Flow"), __("Collections vs payments"), { chart: true, height: 260, trend: true })}
 			</div>
 			<div class="aqd-links">${EXEC_MODULES.map(([route, title, desc]) => `
 				<a class="aqd-link-card" href="/app/${route}" data-route="${route}">
@@ -916,7 +962,10 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 				label: __("Payables"), value: this.short(k.payable), title: this.money(k.payable),
 				foot: k.payable_overdue ? `<span class="aqd-neg">${this.short(k.payable_overdue)} ${__("overdue")}</span>` : __("Nothing overdue"), tone: "amber",
 			},
-			{ label: __("Sales Invoices"), value: format_number(k.invoices, null, 0), foot: __("{0} customers billed", [k.customers]), tone: "blue" },
+			{
+				label: k.vat_net >= 0 ? __("Net VAT Payable") : __("Net VAT Refundable"), value: this.short(Math.abs(k.vat_net)),
+				title: this.money(k.vat_net), foot: __("{0} invoices · {1} customers", [format_number(k.invoices, null, 0), k.customers]), tone: "amber",
+			},
 			{
 				label: __("Stock Alerts"), value: format_number(k.below_reorder, null, 0),
 				foot: k.out_of_stock ? `<span class="aqd-neg">${__("{0} out of stock", [k.out_of_stock])}</span>` : __("below reorder level"),

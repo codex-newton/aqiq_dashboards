@@ -13,7 +13,7 @@
 # so a branch sees stock arriving from and leaving to other branches.
 
 import frappe
-from frappe.utils import date_diff, flt
+from frappe.utils import add_days, flt
 
 from aqiq_dashboards.api.utils import (
 	TOP_N,
@@ -25,6 +25,8 @@ from aqiq_dashboards.api.utils import (
 	previous_range,
 	split_other,
 	tree_values,
+	trend_grain,
+	trend_scope,
 )
 
 TRANSFER_PURPOSES = ("Material Transfer", "Material Transfer for Manufacture", "Send to Subcontractor")
@@ -39,11 +41,14 @@ def get_dashboard_data(company, from_date, to_date, period="Monthly", warehouse=
 
 
 def build(f, period):
-	prev_from, prev_to = previous_range(f.from_date, f.to_date)
+	prev_from, prev_to = previous_range(f.from_date, f.to_date, period)
 	prev = frappe._dict(f, from_date=prev_from, to_date=prev_to)
+	tf = trend_scope(f, period)
 
 	daily = movement_by_date(f)
 	transfers_daily = transfers_by_date(f)
+	trend_daily = daily if tf is f else movement_by_date(tf)
+	trend_transfers = transfers_daily if tf is f else transfers_by_date(tf)
 	pos = position(f)
 	slow = slow_movers(f)
 	reorder = reorder_alerts(f)
@@ -53,8 +58,9 @@ def build(f, period):
 	stock_out = sum(flt(r.out_value) for r in daily)
 	prev_move = movement_totals(prev)
 	transfer_value = sum(flt(r.amount) for r in transfers_daily)
-	days = date_diff(f.to_date, f.from_date) + 1
-	daily_out = stock_out / days if days else 0
+	# days of cover uses the last 90 days of issues, so it is stable whatever the period
+	cover_out = flt(movement_totals(frappe._dict(f, from_date=add_days(f.to_date, -89))).out_value)
+	daily_out = cover_out / 90
 
 	return {
 		"currency": company_currency(f.company),
@@ -76,7 +82,7 @@ def build(f, period):
 			"slow_value": slow["value"],
 			"slow_count": slow["count"],
 		},
-		"trend": _trend(daily, transfers_daily, f.from_date, f.to_date, period),
+		"trend": _trend(trend_daily, trend_transfers, tf.from_date, tf.to_date, trend_grain(period, tf.from_date, tf.to_date)),
 		"by_warehouse": by_warehouse(f),
 		"by_group": split_other(by_item_group(f)),
 		"top_value": top_value(f),
@@ -187,10 +193,10 @@ def movement_totals(f):
 	)[0]
 
 
-def _trend(daily, transfers_daily, from_date, to_date, period):
+def _trend(daily, transfers_daily, from_date, to_date, grain):
 	rows = [frappe._dict(d=r.posting_date, i=r.in_value, o=r.out_value, t=0) for r in daily]
 	rows += [frappe._dict(d=r.posting_date, i=0, o=0, t=r.amount) for r in transfers_daily]
-	return fold_trend(rows, "d", {"stock_in": "i", "stock_out": "o", "transfers": "t"}, from_date, to_date, period)
+	return fold_trend(rows, "d", {"stock_in": "i", "stock_out": "o", "transfers": "t"}, from_date, to_date, grain)
 
 
 SALES_DOCS = "('Delivery Note', 'Sales Invoice')"

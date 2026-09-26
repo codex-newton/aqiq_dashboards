@@ -36,7 +36,7 @@ class StockDashboard extends aqiq_dashboards.Dashboard {
 		return `
 			<div class="aqd-kpis"></div>
 			<div class="aqd-grid aqd-grid-2-1">
-				${this.card("trend", __("Stock In, Out and Transfers"), __("Value moved in the period"), { chart: true, height: 320 })}
+				${this.card("trend", __("Stock In, Out and Transfers"), __("Value moved"), { chart: true, height: 320, trend: true })}
 				${this.card("groups", __("Stock Value by Item Group"), __("Current position"), { chart: true, height: 200 })}
 			</div>
 			<div class="aqd-grid aqd-grid-1-1">

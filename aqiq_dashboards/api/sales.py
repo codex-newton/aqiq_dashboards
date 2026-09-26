@@ -12,7 +12,7 @@
 # tax-to-net ratio, so line totals reconcile to invoice grand totals.
 
 import frappe
-from frappe.utils import flt, nowdate
+from frappe.utils import add_days, flt, nowdate
 
 from aqiq_dashboards.api.utils import (
 	TOP_N,
@@ -26,6 +26,8 @@ from aqiq_dashboards.api.utils import (
 	rollup_items,
 	split_other,
 	tree_values,
+	trend_grain,
+	trend_scope,
 )
 
 LINE_GROSS = "sii.base_net_amount * (1 + IFNULL(si.base_total_taxes_and_charges / NULLIF(si.base_net_total, 0), 0))"
@@ -43,18 +45,19 @@ def get_dashboard_data(company, from_date, to_date, period="Monthly", customer=N
 
 
 def build(f, period):
-	prev_from, prev_to = previous_range(f.from_date, f.to_date)
+	prev_from, prev_to = previous_range(f.from_date, f.to_date, period)
 	prev = frappe._dict(f, from_date=prev_from, to_date=prev_to)
+	tf = trend_scope(f, period)
 
-	daily = by_date(f)
 	items = item_rollup(f)
 	k = kpis(f, prev, items)
 	return {
 		"currency": company_currency(f.company),
 		"kpis": k,
-		"trend": fold_trend(daily, "posting_date", {"sales": "sales", "returns": "returns", "invoices": "invoices"},
-			f.from_date, f.to_date, period),
-		"calendar": daily_series(daily, "posting_date", "sales"),
+		"trend": fold_trend(by_date(tf), "posting_date", {"sales": "sales", "returns": "returns", "invoices": "invoices"},
+			tf.from_date, tf.to_date, trend_grain(period, tf.from_date, tf.to_date)),
+		# the heatmap always shows the last 12 months, whatever period is selected
+		"calendar": daily_series(by_date(frappe._dict(f, from_date=add_days(f.to_date, -364))), "posting_date", "sales"),
 		"top_items_value": items["top_value"],
 		"top_items_qty": items["top_qty"],
 		"top_returned": items["returned"],
@@ -62,9 +65,40 @@ def build(f, period):
 		"sales_persons": sales_persons(f, k["total"]),
 		"cost_centers": split_other(grouped(f, COST_CENTER, lines=True), keep=7),
 		"item_groups": split_other(items["groups"]),
+		"pipeline": quotation_pipeline(f),
 		"open_orders": open_orders(f),
 		"register": register_preview(f, items["lines"]),
 	}
+
+
+def quotation_pipeline(f):
+	"""Quotations raised in the period and what became of them."""
+	values = dict(f)
+	cond = ["q.docstatus = 1", "q.company = %(company)s", "q.transaction_date BETWEEN %(from_date)s AND %(to_date)s"]
+	if f.customer:
+		cond.append("q.quotation_to = 'Customer' AND q.party_name = %(customer)s")
+	row = frappe.db.sql(
+		f"""
+		SELECT
+			COUNT(*) AS quoted_count,
+			SUM(q.base_grand_total) AS quoted,
+			SUM(CASE WHEN q.status IN ('Ordered', 'Partially Ordered') THEN q.base_grand_total ELSE 0 END) AS won,
+			SUM(CASE WHEN q.status IN ('Ordered', 'Partially Ordered') THEN 1 ELSE 0 END) AS won_count,
+			SUM(CASE WHEN q.status = 'Lost' THEN q.base_grand_total ELSE 0 END) AS lost,
+			SUM(CASE WHEN q.status = 'Lost' THEN 1 ELSE 0 END) AS lost_count,
+			SUM(CASE WHEN q.status = 'Expired' THEN q.base_grand_total ELSE 0 END) AS expired,
+			SUM(CASE WHEN q.status = 'Expired' THEN 1 ELSE 0 END) AS expired_count,
+			SUM(CASE WHEN q.status IN ('Open', 'Replied') THEN q.base_grand_total ELSE 0 END) AS open,
+			SUM(CASE WHEN q.status IN ('Open', 'Replied') THEN 1 ELSE 0 END) AS open_count
+		FROM `tabQuotation` q
+		WHERE {" AND ".join(cond)}
+		""",
+		values,
+		as_dict=True,
+	)[0]
+	decided = flt(row.won) + flt(row.lost) + flt(row.expired)
+	row.conversion = (flt(row.won) / decided * 100) if decided else None
+	return row
 
 
 # ---------- scope ----------

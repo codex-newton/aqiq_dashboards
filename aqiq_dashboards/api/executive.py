@@ -9,10 +9,18 @@
 
 import frappe
 from frappe import _
-from frappe.utils import date_diff, flt, nowdate
+from frappe.utils import add_days, flt, nowdate
 
 from aqiq_dashboards.api import accounting, procurement, sales, stock
-from aqiq_dashboards.api.utils import cached, company_currency, fold_trend, parse_range, previous_range
+from aqiq_dashboards.api.utils import (
+	cached,
+	company_currency,
+	fold_trend,
+	parse_range,
+	previous_range,
+	trend_grain,
+	trend_scope,
+)
 
 TOP = 5
 EXECUTIVE_ROLES = ("System Manager", "Accounts Manager", "Sales Manager", "Purchase Manager", "Stock Manager")
@@ -30,31 +38,35 @@ def get_dashboard_data(company, from_date, to_date, period="Monthly", refresh=0,
 
 def build(f, period):
 	company, from_date, to_date = f.company, f.from_date, f.to_date
-	prev_from, prev_to = previous_range(from_date, to_date)
+	prev_from, prev_to = previous_range(from_date, to_date, period)
 	prev = frappe._dict(f, from_date=prev_from, to_date=prev_to)
-	days = date_diff(to_date, from_date) + 1
+	tf = trend_scope(f, period)
+	grain = trend_grain(period, tf.from_date, tf.to_date)
 
 	# sales
 	s_items = sales.item_rollup(f, top=TOP)
 	s_k = sales.kpis(f, prev, s_items)
-	s_daily = sales.by_date(f)
+	s_daily = sales.by_date(tf)
 
 	# procurement
 	p_items = procurement.item_rollup(f, top=TOP)
 	p_k = procurement.kpis(f, prev)
-	p_daily = procurement.by_date(f)
+	p_daily = procurement.by_date(tf)
 
 	# stock
 	pos = stock.position(f)
-	stock_out = flt(stock.movement_totals(f).out_value)
+	cover_out = flt(stock.movement_totals(frappe._dict(f, from_date=add_days(to_date, -89))).out_value)
 	reorder = stock.reorder_alerts(f, top=1)
 	slow = stock.slow_movers(f, top=1)
-	daily_out = stock_out / days if days else 0
+	daily_out = cover_out / 90
 
 	# accounting
 	pl = accounting.pl_by_date(company, from_date, to_date)
 	prev_pl = accounting.pl_totals(company, prev_from, prev_to)
 	cash_moves = accounting.cash_by_date(company, from_date, to_date)
+	trend_pl = pl if tf is f else accounting.pl_by_date(company, tf.from_date, tf.to_date)
+	trend_cash = cash_moves if tf is f else accounting.cash_by_date(company, tf.from_date, tf.to_date)
+	vat = accounting.vat_position(company, from_date, to_date)
 	debtors = accounting.open_by_party(company, "Customer", "Receivable", to_date)
 	creditors = accounting.open_by_party(company, "Supplier", "Payable", to_date)
 
@@ -97,20 +109,21 @@ def build(f, period):
 		"out_of_stock": reorder["out_of_stock"],
 		"slow_value": slow["value"],
 		"slow_count": slow["count"],
+		"vat_net": vat["net"],
 	}
 
 	pulse_rows = [frappe._dict(d=r.posting_date, s=r.sales, p=0, n=0) for r in s_daily]
 	pulse_rows += [frappe._dict(d=r.received_date, s=0, p=r.purchases, n=0) for r in p_daily]
-	pulse_rows += [frappe._dict(d=r.posting_date, s=0, p=0, n=r.profit) for r in pl]
+	pulse_rows += [frappe._dict(d=r.posting_date, s=0, p=0, n=r.profit) for r in trend_pl]
 
 	return {
 		"currency": company_currency(company),
 		"company": company,
 		"kpis": k,
 		"ratios": accounting.ratios(company, from_date, to_date, receivable, payable, collected, receivable_overdue),
-		"pulse": fold_trend(pulse_rows, "d", {"sales": "s", "purchases": "p", "profit": "n"}, from_date, to_date, period),
-		"cash_trend": fold_trend(cash_moves, "posting_date", {"received": "received", "paid": "paid"},
-			from_date, to_date, period),
+		"pulse": fold_trend(pulse_rows, "d", {"sales": "s", "purchases": "p", "profit": "n"}, tf.from_date, tf.to_date, grain),
+		"cash_trend": fold_trend(trend_cash, "posting_date", {"received": "received", "paid": "paid"},
+			tf.from_date, tf.to_date, grain),
 		"attention": attention(f, k, debtors),
 		"top_customers": sales.top_customers(f, s_k["total"], top=TOP),
 		"sales_team": sales.sales_persons(f, s_k["total"], top=TOP),

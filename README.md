@@ -19,9 +19,13 @@ Professional dashboards and reports for ERPNext, by Aqiq Solutions Limited.
 - Montserrat throughout; Aqiq blue `#006EB6`, black and white with a touch of green.
 - Light / dark toggle on every dashboard. Light is the default; the choice is
   remembered per browser.
-- Period toggle on every dashboard: Daily, Monthly, Quarterly, Annually. It sets
-  the chart grouping and a preset date range; dates can still be edited.
-- KPIs compare against the previous period of the same length.
+- Period toggle on every dashboard, opening on the current month:
+  **Daily** = today, **Monthly** = this month to date, **Quarterly** = this quarter to date,
+  **Annually** = this year to date. Editing the dates by hand switches to **Custom**.
+- KPIs compare like with like: vs yesterday, the same days last month / quarter / year,
+  or for a custom range the same number of days before it.
+- Trend charts break the period down one level finer: days for a month, weeks for a
+  quarter, months for a year; Daily shows the last 14 days for context.
 - Full width, the same way as the harvesting dashboard: each page renders into `page.body`,
   lifts the desk container cap, and puts its filter bar inside the body (sticky at the top).
 - Visual first: KPI tiles with sparklines, combo trend charts, ranked horizontal bars,
@@ -90,7 +94,8 @@ supplier, item code, item, quantity, amount excl. VAT, VAT and amount incl. VAT.
 Total purchases, invoices, average invoice, suppliers used, VAT, returns and
 return rate, payables outstanding; supplier concentration; purchases vs returns trend; most procured items (value /
 qty); spend by item group; top suppliers; most returned items; items on open
-Purchase Orders with overdue flags; latest register lines. Figures come from the
+Purchase Orders with overdue flags; supplier delivery performance (on-time receipt
+rate vs the PO expected date, per supplier); latest register lines. Figures come from the
 Procurement Register, so the two always agree. Also shows **purchase price
 changes**: items whose average cost per stock unit rose or fell against the
 previous period, ranked by cost impact.
@@ -114,7 +119,7 @@ excluded from movement.
 
 Total sales, invoices, average invoice, customers billed and new customers,
 returns and return rate, VAT, receivables and overdue; sales vs returns trend;
-daily sales heatmap; most
+daily sales heatmap (always the last 12 months); quotation pipeline and win rate; most
 sold items (value / qty); gross profit and margin (net sales less valuation of
 stock issued on sales documents); **sales team leaderboard** ranked by the user
 who raised each Sales Invoice, with full name and email; sales by item group
@@ -125,18 +130,21 @@ latest sales lines.
 ### Accounting Dashboard
 
 Revenue, expenses, net profit and margin, cash & bank, receivables, payables,
-collections, withholding; income vs expenses trend; receivables and payables
-ageing; customers with the highest debt (overdue, 90+, credit limit, sales this
-period); top customers by sales; suppliers owed most; top expense heads;
-collections vs payments; withholding by customers and on suppliers; working
-capital health (DSO, DPO, collection rate, overdue share).
+collections, net VAT payable; working capital health (DSO, DPO, collection rate,
+overdue share); income vs expenses trend; P&L summary (revenue, cost of goods sold,
+gross profit, operating expenses, net profit); VAT position (output vs input VAT, with
+a summary for the return); receivables and payables ageing; 30-day cash outlook (money
+due in and out by week); collections vs payments; cash & bank balances by account;
+collections by payment mode (M-Pesa, bank, cash); customers with the highest debt;
+top customers by sales; suppliers owed most; top expense heads.
 
 - Receivables and payables use the Payment Ledger as at the To date, net of credit
   notes and unallocated payments. The Sales and Procurement dashboards use the same
   net definition. Ageing buckets show open invoices; any unallocated credits are shown
   alongside so the figures add up.
-- Withholding accounts are those on any Tax Withholding Category for the company,
-  or with "Withholding" / "WHT" in the account name.
+- Cost of goods sold is taken from Expense accounts of type "Cost of Goods Sold".
+- VAT comes from submitted Sales and Purchase Invoices (credit and debit notes net off);
+  confirm against the VAT return before filing.
 
 ### Install
 

@@ -24,6 +24,8 @@ from aqiq_dashboards.api.utils import (
 	rollup_items,
 	split_other,
 	tree_values,
+	trend_grain,
+	trend_scope,
 )
 
 GROSS = "pii.base_net_amount * (1 + IFNULL(pi.base_taxes_and_charges_added / NULLIF(pi.base_net_total, 0), 0))"
@@ -43,16 +45,18 @@ def get_dashboard_data(company, from_date, to_date, period="Monthly", supplier=N
 
 
 def build(f, period):
-	prev_from, prev_to = previous_range(f.from_date, f.to_date)
+	prev_from, prev_to = previous_range(f.from_date, f.to_date, period)
 	prev = frappe._dict(f, from_date=prev_from, to_date=prev_to)
+	tf = trend_scope(f, period)
 	items = item_rollup(f)
 	k = kpis(f, prev)
 
 	return {
 		"currency": company_currency(f.company),
 		"kpis": k,
-		"trend": fold_trend(by_date(f), "received_date", {"purchases": "purchases", "returns": "returns"},
-			f.from_date, f.to_date, period),
+		"trend": fold_trend(by_date(tf), "received_date", {"purchases": "purchases", "returns": "returns"},
+			tf.from_date, tf.to_date, trend_grain(period, tf.from_date, tf.to_date)),
+		"delivery": supplier_delivery(f),
 		"top_items_value": items["top_value"],
 		"top_items_qty": items["top_qty"],
 		"top_returned": items["returned"],
@@ -202,6 +206,49 @@ def top_suppliers(f, total, top=TOP_N):
 	for r in rows:
 		r.share = flt(r.amount) / total * 100
 	return rows
+
+
+def supplier_delivery(f, top=TOP_N):
+	"""On-time receipt: Purchase Receipt date vs the Purchase Order line's expected date."""
+	values = dict(f)
+	cond = [
+		"pr.docstatus = 1",
+		"pr.is_return = 0",
+		"pr.company = %(company)s",
+		"pr.posting_date BETWEEN %(from_date)s AND %(to_date)s",
+	]
+	if f.supplier:
+		cond.append("pr.supplier = %(supplier)s")
+	if f.item_group:
+		cond.append("pri.item_group IN %(item_groups)s")
+		values["item_groups"] = tree_values("Item Group", f.item_group)
+	rows = frappe.db.sql(
+		f"""
+		SELECT
+			pr.supplier,
+			MAX(pr.supplier_name) AS supplier_name,
+			COUNT(*) AS line_count,
+			SUM(CASE WHEN pr.posting_date <= poi.schedule_date THEN 1 ELSE 0 END) AS on_time,
+			AVG(CASE WHEN pr.posting_date > poi.schedule_date
+				THEN DATEDIFF(pr.posting_date, poi.schedule_date) END) AS avg_days_late
+		FROM `tabPurchase Receipt Item` pri
+		INNER JOIN `tabPurchase Receipt` pr ON pr.name = pri.parent
+		INNER JOIN `tabPurchase Order Item` poi ON poi.name = pri.purchase_order_item
+		WHERE {" AND ".join(cond)}
+		GROUP BY pr.supplier
+		""",
+		values,
+		as_dict=True,
+	)
+	total = sum(r.line_count for r in rows)
+	on_time = sum(flt(r.on_time) for r in rows)
+	for r in rows:
+		r.rate = flt(r.on_time) / r.line_count * 100 if r.line_count else 0
+	return {
+		"rate": (on_time / total * 100) if total else None,
+		"lines": total,
+		"suppliers": sorted(rows, key=lambda r: r.line_count, reverse=True)[:top],
+	}
 
 
 def price_changes(f, prev, top=TOP_N):

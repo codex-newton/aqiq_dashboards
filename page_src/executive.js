@@ -31,7 +31,7 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 			<div class="aqd-hero" data-section="hero"></div>
 			<div class="aqd-kpis"></div>
 			<div class="aqd-grid aqd-grid-2-1">
-				${this.card("pulse", __("Business Pulse"), __("Sales and purchases (incl. VAT) with net profit"), { chart: true, height: 330 })}
+				${this.card("pulse", __("Business Pulse"), __("Sales and purchases (incl. VAT) with net profit"), { chart: true, height: 330, trend: true })}
 				${this.card("attention", `${__("Needs Attention")}<span class="aqd-count" data-count="attention" hidden></span>`, __("What to look at first"))}
 			</div>
 			${this.card("ratios", __("Health Indicators"), __("Cash cycle, margins and stock cover for the period"))}
@@ -51,7 +51,7 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 			</div>
 			<div class="aqd-grid aqd-grid-1-1">
 				${this.card("debtors", __("Largest Debtors"), __("Outstanding as at the To date"), { chart: true })}
-				${this.card("cash", __("Cash Flow"), __("Collections vs payments"), { chart: true, height: 260 })}
+				${this.card("cash", __("Cash Flow"), __("Collections vs payments"), { chart: true, height: 260, trend: true })}
 			</div>
 			<div class="aqd-links">${EXEC_MODULES.map(([route, title, desc]) => `
 				<a class="aqd-link-card" href="/app/${route}" data-route="${route}">
@@ -87,7 +87,10 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 				label: __("Payables"), value: this.short(k.payable), title: this.money(k.payable),
 				foot: k.payable_overdue ? `<span class="aqd-neg">${this.short(k.payable_overdue)} ${__("overdue")}</span>` : __("Nothing overdue"), tone: "amber",
 			},
-			{ label: __("Sales Invoices"), value: format_number(k.invoices, null, 0), foot: __("{0} customers billed", [k.customers]), tone: "blue" },
+			{
+				label: k.vat_net >= 0 ? __("Net VAT Payable") : __("Net VAT Refundable"), value: this.short(Math.abs(k.vat_net)),
+				title: this.money(k.vat_net), foot: __("{0} invoices · {1} customers", [format_number(k.invoices, null, 0), k.customers]), tone: "amber",
+			},
 			{
 				label: __("Stock Alerts"), value: format_number(k.below_reorder, null, 0),
 				foot: k.out_of_stock ? `<span class="aqd-neg">${__("{0} out of stock", [k.out_of_stock])}</span>` : __("below reorder level"),

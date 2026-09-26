@@ -27,11 +27,20 @@ aqiq_dashboards.quarter_start = function () {
 	return frappe.datetime.obj_to_str(new Date(t.getFullYear(), m, 1));
 };
 
+/** Each toggle selects the current period up to today. */
 aqiq_dashboards.PERIOD_PRESETS = {
-	Daily: () => [frappe.datetime.add_days(frappe.datetime.get_today(), -29), frappe.datetime.get_today()],
-	Monthly: () => [frappe.datetime.add_months(frappe.datetime.month_start(), -11), frappe.datetime.get_today()],
-	Quarterly: () => [frappe.datetime.add_months(aqiq_dashboards.quarter_start(), -9), frappe.datetime.get_today()],
-	Annually: () => [frappe.datetime.add_months(frappe.datetime.year_start(), -48), frappe.datetime.get_today()],
+	Daily: () => [frappe.datetime.get_today(), frappe.datetime.get_today()],
+	Monthly: () => [frappe.datetime.month_start(), frappe.datetime.get_today()],
+	Quarterly: () => [aqiq_dashboards.quarter_start(), frappe.datetime.get_today()],
+	Annually: () => [frappe.datetime.year_start(), frappe.datetime.get_today()],
+};
+
+aqiq_dashboards.COMPARE_LABELS = {
+	Daily: "vs yesterday",
+	Monthly: "vs same days last month",
+	Quarterly: "vs same days last quarter",
+	Annually: "vs same days last year",
+	Custom: "vs previous period",
 };
 
 aqiq_dashboards.ICONS = {
@@ -82,11 +91,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 		this.make_filters();
 		this.bind();
 
-		const [from, to] = aqiq_dashboards.PERIOD_PRESETS[this.period]();
-		this._suspend = true;
-		this.fields.from_date.set_value(from);
-		this.fields.to_date.set_value(to);
-		this._suspend = false;
+		this.set_range(...aqiq_dashboards.PERIOD_PRESETS[this.period]());
 		this.show();
 	}
 
@@ -147,9 +152,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 	}
 
 	make_filters() {
-		const on_change = () => {
-			if (!this._suspend) this.auto_refresh();
-		};
+		this.state = { from_date: null, to_date: null };
 		this.fields = {};
 		[
 			{ fieldname: "company", fieldtype: "Link", options: "Company", placeholder: __("Company") },
@@ -157,15 +160,55 @@ aqiq_dashboards.Dashboard = class Dashboard {
 			{ fieldname: "to_date", fieldtype: "Date", placeholder: __("To") },
 			...this.cfg.filters.map((df) => Object.assign({ placeholder: df.label }, df)),
 		].forEach((df) => {
-			this.fields[df.fieldname] = frappe.ui.form.make_control({
+			const control = frappe.ui.form.make_control({
 				parent: this.$root.find(`[data-control="${df.fieldname}"]`),
-				df: Object.assign({}, df, { label: "", change: on_change }),
+				df: Object.assign({}, df, { label: "", change: () => this.on_field_change(df.fieldname) }),
 				render_input: true,
 			});
+			this.fields[df.fieldname] = control;
 		});
 		this._suspend = true;
 		this.fields.company.set_value(frappe.defaults.get_user_default("Company") || "");
 		this._suspend = false;
+	}
+
+	/** A field changed. Dates typed by hand make the period Custom; programmatic sets are ignored. */
+	on_field_change(fieldname) {
+		if (this._suspend) return;
+		if (fieldname === "from_date" || fieldname === "to_date") {
+			const value = this.fields[fieldname].get_value();
+			if (!value || value === this.state[fieldname]) return; // echo of our own set_value
+			this.state[fieldname] = value;
+			this.set_period_button("Custom");
+		}
+		this.auto_refresh();
+	}
+
+	/** Set the date range held by the dashboard (the source of truth) and show it in the controls. */
+	set_range(from, to) {
+		this.state.from_date = from;
+		this.state.to_date = to;
+		this._suspend = true;
+		this.fields.from_date.set_value(from);
+		this.fields.to_date.set_value(to);
+		this._suspend = false;
+	}
+
+	set_period_button(period) {
+		this.period = period;
+		this.$root.find("[data-period]").removeClass("active");
+		if (period !== "Custom") this.$root.find(`[data-period="${period}"]`).addClass("active");
+	}
+
+	compare_label() {
+		return __(aqiq_dashboards.COMPARE_LABELS[this.period] || aqiq_dashboards.COMPARE_LABELS.Custom);
+	}
+
+	/** Subtitle suffix for trend charts, which break the period down one level finer. */
+	trend_label() {
+		const grain = { Daily: __("by day"), Weekly: __("by week"), Monthly: __("by month"), Quarterly: __("by quarter"), Annually: __("by year") };
+		const g = this.data && (this.data.trend || this.data.pl_trend || this.data.pulse || {}).grain;
+		return this.period === "Daily" ? __("last 14 days") : grain[g] || "";
 	}
 
 	bind() {
@@ -187,6 +230,9 @@ aqiq_dashboards.Dashboard = class Dashboard {
 		Object.entries(this.fields).forEach(([k, f]) => {
 			out[k] = f.get_value() || null;
 		});
+		// dates come from the dashboard's own state, never read back from the controls
+		out.from_date = this.state.from_date;
+		out.to_date = this.state.to_date;
 		return out;
 	}
 
@@ -198,13 +244,8 @@ aqiq_dashboards.Dashboard = class Dashboard {
 	}
 
 	apply_period(period) {
-		this.period = period;
-		this.$root.find("[data-period]").removeClass("active").filter(`[data-period="${period}"]`).addClass("active");
-		const [from, to] = aqiq_dashboards.PERIOD_PRESETS[period]();
-		this._suspend = true;
-		this.fields.from_date.set_value(from);
-		this.fields.to_date.set_value(to);
-		this._suspend = false;
+		this.set_period_button(period);
+		this.set_range(...aqiq_dashboards.PERIOD_PRESETS[period]());
 		this.refresh();
 	}
 
@@ -213,13 +254,13 @@ aqiq_dashboards.Dashboard = class Dashboard {
 		const ro = frappe.route_options;
 		if (ro && Object.keys(ro).some((k) => this.fields[k] || k === "period")) {
 			frappe.route_options = null;
-			if (ro.period && aqiq_dashboards.PERIOD_PRESETS[ro.period]) {
-				this.period = ro.period;
-				this.$root.find("[data-period]").removeClass("active").filter(`[data-period="${ro.period}"]`).addClass("active");
-			}
+			this.set_period_button(ro.period && (aqiq_dashboards.PERIOD_PRESETS[ro.period] || ro.period === "Custom") ? ro.period : this.period);
 			this._suspend = true;
-			Object.entries(ro).forEach(([k, v]) => this.fields[k] && this.fields[k].set_value(v));
+			Object.entries(ro).forEach(([k, v]) => {
+				if (this.fields[k] && k !== "from_date" && k !== "to_date") this.fields[k].set_value(v);
+			});
 			this._suspend = false;
+			if (ro.from_date && ro.to_date) this.set_range(ro.from_date, ro.to_date);
 			return this.refresh();
 		}
 		if (!this.data) this.refresh();
@@ -233,8 +274,8 @@ aqiq_dashboards.Dashboard = class Dashboard {
 			return;
 		}
 		const f = this.get_filters();
-		if (!f.company || !f.from_date || !f.to_date) {
-			// dates are set asynchronously by the controls; try again shortly
+		if (!f.company) {
+			// the company control fills asynchronously on first load; try again shortly
 			clearTimeout(this._retry);
 			this._retry = setTimeout(() => this.refresh(force), 300);
 			return;
@@ -274,6 +315,11 @@ aqiq_dashboards.Dashboard = class Dashboard {
 	safe_render() {
 		try {
 			this.render();
+			this.$root.find("[data-trend-sub]").each((_i, el) => {
+				const base = $(el).attr("data-trend-sub");
+				const extra = this.trend_label();
+				$(el).text(extra ? `${base} · ${extra}` : base);
+			});
 		} catch (e) {
 			console.error(e); // eslint-disable-line no-console
 			this.show_error(`${__("Something went wrong drawing this dashboard")}: ${this.esc(e.message)}`);
@@ -376,11 +422,11 @@ aqiq_dashboards.Dashboard = class Dashboard {
 	}
 
 	delta(curr, prev, higher_is_good = true) {
-		if (!prev) return `<span class="aqd-delta flat">—</span>${__("no prior data")}`;
+		if (!prev) return `<span class="aqd-delta flat">—</span>${__("nothing to compare")} ${this.compare_label().replace(/^vs /, "")}`;
 		const change = ((curr - prev) / Math.abs(prev)) * 100;
 		const up = change >= 0;
 		const cls = Math.abs(change) < 0.05 ? "flat" : up === higher_is_good ? "good" : "bad";
-		return `<span class="aqd-delta ${cls}">${up ? "▲" : "▼"} ${Math.abs(change).toFixed(1)}%</span>${__("vs previous")}`;
+		return `<span class="aqd-delta ${cls}">${up ? "▲" : "▼"} ${Math.abs(change).toFixed(1)}%</span>${this.compare_label()}`;
 	}
 
 	empty(msg) {
@@ -389,7 +435,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 
 	// ---------- layout blocks ----------
 
-	card(key, title, sub, { chart = false, actions = "", height = 300, cls = "" } = {}) {
+	card(key, title, sub, { chart = false, actions = "", height = 300, cls = "", trend = false } = {}) {
 		const body = chart
 			? `<div class="aqd-chart" style="height:${height}px"><canvas data-chart="${key}"></canvas></div><div data-legend="${key}"></div>`
 			: `<div data-section="${key}"></div>`;
@@ -398,7 +444,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 				<div class="aqd-card-head">
 					<div>
 						<div class="aqd-title">${title}</div>
-						${sub ? `<div class="aqd-sub" data-sub="${key}">${sub}</div>` : ""}
+						${sub ? `<div class="aqd-sub" data-sub="${key}" ${trend ? `data-trend-sub="${this.esc(sub)}"` : ""}>${sub}</div>` : ""}
 					</div>
 					${actions}
 				</div>
@@ -552,7 +598,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 	}
 
 	/** Ranked horizontal bars. rows -> label(r), value(r); click(r) opens a record. */
-	hbar(key, rows, { label, value, color, format, click, empty_message, sub } = {}) {
+	hbar(key, rows, { label, value, color, colors, format, click, empty_message, sub } = {}) {
 		if (!rows || !rows.length) return this._no_data(key, empty_message);
 		const fmt = format || ((v) => this.money(v));
 		const labels = rows.map((r) => {
@@ -568,7 +614,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 
 		this._chart(key, {
 			type: "bar",
-			data: { labels, datasets: [{ data, backgroundColor: col, borderRadius: 5, barThickness: 18 }] },
+			data: { labels, datasets: [{ data, backgroundColor: colors ? rows.map(colors) : col, borderRadius: 5, barThickness: 18 }] },
 			options: {
 				indexAxis: "y",
 				maintainAspectRatio: false,
@@ -680,8 +726,8 @@ aqiq_dashboards.Dashboard = class Dashboard {
 	}
 
 	/** Gauge tiles: [{ label, value, max, text, hint, state }] */
-	gauges(key, tiles) {
-		this.section(key).html(`<div class="aqd-gauges">${tiles.map((t) => `
+	gauges(key, tiles, { cols } = {}) {
+		this.section(key).html(`<div class="aqd-gauges ${cols ? `cols-${cols}` : ""}">${tiles.map((t) => `
 			<div class="aqd-gauge-tile ${t.state || ""}">
 				${this.gauge(t.value, t.max, t.state, t.text)}
 				<div class="aqd-gauge-label">${t.label}</div>
@@ -862,7 +908,7 @@ class SalesDashboard extends aqiq_dashboards.Dashboard {
 		return `
 			<div class="aqd-kpis"></div>
 			<div class="aqd-grid aqd-grid-2-1">
-				${this.card("trend", __("Sales vs Returns"), __("Amounts inclusive of VAT, by invoice date"), { chart: true, height: 320 })}
+				${this.card("trend", __("Sales vs Returns"), __("Amounts inclusive of VAT, by invoice date"), { chart: true, height: 320, trend: true })}
 				${this.card("groups", __("Sales by Item Group"), __("Share of sales"), { chart: true, height: 200 })}
 			</div>
 			${this.card("calendar", __("Daily Sales"), __("Each square is a day; darker means more sales"))}
@@ -876,6 +922,10 @@ class SalesDashboard extends aqiq_dashboards.Dashboard {
 			<div class="aqd-grid aqd-grid-1-1">
 				${this.card("cost_centers", __("Sales by Cost Center"), __("Share of sales"), { chart: true, height: 200 })}
 				${this.card("returned", __("Most Returned Items"), __("Credit notes in the period"), { chart: true })}
+			</div>
+			<div class="aqd-grid aqd-grid-2-1">
+				${this.card("pipeline", __("Quotation Pipeline"), __("Quotations raised in the period and what became of them"), { chart: true })}
+				${this.card("conversion", __("Win Rate"), __("Won ÷ decided (won, lost, expired)"))}
 			</div>
 			${this.card("open_orders", __("Pending Deliveries"), __("Open Sales Orders awaiting delivery (all dates)"))}
 			${this.card("register", __("Latest Sales"), " ", {
@@ -934,6 +984,30 @@ class SalesDashboard extends aqiq_dashboards.Dashboard {
 			sub: (r) => `${this.qty(r.qty)} ${r.uom || ""} · ${r.docs} credit notes`,
 			empty_message: __("No returns in this period"),
 		});
+
+		const q = d.pipeline;
+		const stages = [
+			{ label: __("Quoted"), value: q.quoted, count: q.quoted_count, tone: "blue" },
+			{ label: __("Won (ordered)"), value: q.won, count: q.won_count, tone: "green" },
+			{ label: __("Still open"), value: q.open, count: q.open_count, tone: "blue-2" },
+			{ label: __("Lost"), value: q.lost, count: q.lost_count, tone: "red" },
+			{ label: __("Expired"), value: q.expired, count: q.expired_count, tone: "slate" },
+		];
+		this.hbar("pipeline", flt(q.quoted) ? stages : [], {
+			label: (r) => r.label, value: (r) => r.value, colors: (r) => this.c(r.tone), format: (v) => this.short(v),
+			sub: (r) => `${r.count || 0} quotations`, empty_message: __("No quotations in this period"),
+		});
+		const win = q.conversion;
+		this.gauges("conversion", [
+			{
+				label: __("Win Rate"), value: win, max: 100, text: this.pct(win), hint: __("By value"),
+				state: win == null ? "" : win >= 50 ? "good" : win >= 25 ? "warn" : "bad",
+			},
+			{
+				label: __("Open Pipeline"), value: flt(q.quoted) ? (flt(q.open) / flt(q.quoted)) * 100 : null, max: 100,
+				text: this.short(q.open), hint: __("{0} quotations awaiting a decision", [q.open_count || 0]),
+			},
+		], { cols: 2 });
 
 		const today = frappe.datetime.get_today();
 		const max_pending = Math.max(0, ...d.open_orders.map((r) => flt(r.pending_value)));

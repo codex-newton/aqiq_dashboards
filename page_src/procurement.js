@@ -30,6 +30,20 @@ class ProcurementDashboard extends aqiq_dashboards.Dashboard {
 		this.on_seg("prices", (v) => {
 			this.price_mode = v;
 			this.render_prices();
+
+		const dv = d.delivery;
+		this.gauges("delivery_rate", [{
+			label: __("On-Time Rate"), value: dv.rate, max: 100, text: this.pct(dv.rate),
+			hint: __("{0} received lines", [dv.lines || 0]),
+			state: dv.rate == null ? "" : dv.rate >= 90 ? "good" : dv.rate >= 75 ? "warn" : "bad",
+		}], { cols: 2 });
+		this.hbar("delivery", dv.suppliers, {
+			label: (r) => r.supplier_name || r.supplier, value: (r) => r.rate,
+			colors: (r) => this.c(r.rate >= 90 ? "green" : r.rate >= 75 ? "amber" : "red"),
+			format: (v) => `${flt(v).toFixed(0)}%`, click: (r) => this.go_to("Supplier", r.supplier),
+			sub: (r) => `${r.on_time}/${r.line_count} lines on time${r.avg_days_late ? ` · late by ${flt(r.avg_days_late).toFixed(1)} days on average` : ""}`,
+			empty_message: __("No receipts against purchase orders in this period"),
+		});
 		});
 		this.$root.on("click", "[data-action=register]", () => this.open_register());
 	}
@@ -38,7 +52,7 @@ class ProcurementDashboard extends aqiq_dashboards.Dashboard {
 		return `
 			<div class="aqd-kpis"></div>
 			<div class="aqd-grid aqd-grid-2-1">
-				${this.card("trend", __("Purchases vs Returns"), __("Amounts inclusive of VAT, by received date"), { chart: true, height: 320 })}
+				${this.card("trend", __("Purchases vs Returns"), __("Amounts inclusive of VAT, by received date"), { chart: true, height: 320, trend: true })}
 				${this.card("groups", __("Spend by Item Group"), __("Share of purchases"), { chart: true, height: 200 })}
 			</div>
 			<div class="aqd-grid aqd-grid-1-1">
@@ -50,6 +64,10 @@ class ProcurementDashboard extends aqiq_dashboards.Dashboard {
 			<div class="aqd-grid aqd-grid-1-1">
 				${this.card("concentration", __("Supplier Concentration"), __("How much spend depends on the top suppliers"), { chart: true, height: 200 })}
 				${this.card("returned", __("Most Returned Items"), __("Debit notes in the period"), { chart: true })}
+			</div>
+			<div class="aqd-grid aqd-grid-1-2">
+				${this.card("delivery_rate", __("On-Time Delivery"), __("Receipts on or before the PO expected date"))}
+				${this.card("delivery", __("Supplier Delivery Performance"), __("On-time share of received lines, by supplier"), { chart: true })}
 			</div>
 			${this.card("prices", __("Purchase Price Changes"), __("Average cost per stock unit vs the previous period, ranked by cost impact"), {
 				actions: this.seg("prices", [["up", __("Increases")], ["down", __("Decreases")]]),

@@ -33,7 +33,7 @@ class SalesDashboard extends aqiq_dashboards.Dashboard {
 		return `
 			<div class="aqd-kpis"></div>
 			<div class="aqd-grid aqd-grid-2-1">
-				${this.card("trend", __("Sales vs Returns"), __("Amounts inclusive of VAT, by invoice date"), { chart: true, height: 320 })}
+				${this.card("trend", __("Sales vs Returns"), __("Amounts inclusive of VAT, by invoice date"), { chart: true, height: 320, trend: true })}
 				${this.card("groups", __("Sales by Item Group"), __("Share of sales"), { chart: true, height: 200 })}
 			</div>
 			${this.card("calendar", __("Daily Sales"), __("Each square is a day; darker means more sales"))}
@@ -47,6 +47,10 @@ class SalesDashboard extends aqiq_dashboards.Dashboard {
 			<div class="aqd-grid aqd-grid-1-1">
 				${this.card("cost_centers", __("Sales by Cost Center"), __("Share of sales"), { chart: true, height: 200 })}
 				${this.card("returned", __("Most Returned Items"), __("Credit notes in the period"), { chart: true })}
+			</div>
+			<div class="aqd-grid aqd-grid-2-1">
+				${this.card("pipeline", __("Quotation Pipeline"), __("Quotations raised in the period and what became of them"), { chart: true })}
+				${this.card("conversion", __("Win Rate"), __("Won ÷ decided (won, lost, expired)"))}
 			</div>
 			${this.card("open_orders", __("Pending Deliveries"), __("Open Sales Orders awaiting delivery (all dates)"))}
 			${this.card("register", __("Latest Sales"), " ", {
@@ -105,6 +109,30 @@ class SalesDashboard extends aqiq_dashboards.Dashboard {
 			sub: (r) => `${this.qty(r.qty)} ${r.uom || ""} · ${r.docs} credit notes`,
 			empty_message: __("No returns in this period"),
 		});
+
+		const q = d.pipeline;
+		const stages = [
+			{ label: __("Quoted"), value: q.quoted, count: q.quoted_count, tone: "blue" },
+			{ label: __("Won (ordered)"), value: q.won, count: q.won_count, tone: "green" },
+			{ label: __("Still open"), value: q.open, count: q.open_count, tone: "blue-2" },
+			{ label: __("Lost"), value: q.lost, count: q.lost_count, tone: "red" },
+			{ label: __("Expired"), value: q.expired, count: q.expired_count, tone: "slate" },
+		];
+		this.hbar("pipeline", flt(q.quoted) ? stages : [], {
+			label: (r) => r.label, value: (r) => r.value, colors: (r) => this.c(r.tone), format: (v) => this.short(v),
+			sub: (r) => `${r.count || 0} quotations`, empty_message: __("No quotations in this period"),
+		});
+		const win = q.conversion;
+		this.gauges("conversion", [
+			{
+				label: __("Win Rate"), value: win, max: 100, text: this.pct(win), hint: __("By value"),
+				state: win == null ? "" : win >= 50 ? "good" : win >= 25 ? "warn" : "bad",
+			},
+			{
+				label: __("Open Pipeline"), value: flt(q.quoted) ? (flt(q.open) / flt(q.quoted)) * 100 : null, max: 100,
+				text: this.short(q.open), hint: __("{0} quotations awaiting a decision", [q.open_count || 0]),
+			},
+		], { cols: 2 });
 
 		const today = frappe.datetime.get_today();
 		const max_pending = Math.max(0, ...d.open_orders.map((r) => flt(r.pending_value)));
