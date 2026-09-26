@@ -1,0 +1,117 @@
+## Aqiq Dashboards
+
+Professional dashboards and reports for ERPNext, by Aqiq Solutions Limited.
+
+### Included
+
+| Type | Name | Route |
+|---|---|---|
+| Page | Executive Dashboard | `/app/executive-dashboard` |
+| Page | Procurement Dashboard | `/app/procurement-dashboard` |
+| Page | Stock Dashboard | `/app/stock-dashboard` |
+| Page | Sales Dashboard | `/app/sales-dashboard` |
+| Page | Accounting Dashboard | `/app/accounting-dashboard` |
+| Script Report | Procurement Register | `/app/query-report/Procurement Register` |
+| Workspace | Aqiq Dashboards | `/app/aqiq-dashboards` |
+
+### Look and feel
+
+- Montserrat throughout; Aqiq blue `#006EB6`, black and white with a touch of green.
+- Light / dark toggle on every dashboard. Light is the default; the choice is
+  remembered per browser.
+- Period toggle on every dashboard: Daily, Monthly, Quarterly, Annually. It sets
+  the chart grouping and a preset date range; dates can still be edited.
+- KPIs compare against the previous period of the same length.
+- Styling is scoped under `.aqd`, so the rest of the desk is unaffected.
+
+### Executive Dashboard
+
+For CEOs, directors and managers (System, Accounts, Sales, Purchase and Stock
+Managers). A greeting hero with sales, net profit, cash and receivables; gross
+profit, expenses, purchases, stock value, payables and collections; a Business
+Pulse chart of net sales, purchases and net profit; a **Needs Attention** list
+(90+ day debts, customers over credit limit, losses, falling sales or profit,
+stock-outs, reorders, negative stock, late supplier and customer deliveries,
+overdue bills, slow stock) with links into the right dashboard; health
+indicators (DSO, DPO, collection rate, overdue share, gross and net margin,
+days of stock cover, return rate); top customers, sales leaders, best sellers,
+top suppliers, most procured items, stock by warehouse; receivables and
+payables ageing; largest debtors; cash flow. Every figure comes from the same
+functions as the module dashboards, and links carry the dates across.
+
+### Procurement Register
+
+One line per Purchase Invoice item: received date, our Purchase Invoice number,
+supplier, item code, item, quantity, amount excl. VAT, VAT and amount incl. VAT.
+
+- **Received date** is the linked Purchase Receipt's posting date, falling back
+  to the invoice posting date.
+- **VAT per line** is the invoice's *Add* taxes apportioned by the line's share
+  of the net total. *Deduct* rows such as withholding are excluded.
+- Returns (debit notes) are included by default and shown in red.
+
+### Procurement Dashboard
+
+Total purchases, invoices, average invoice, VAT, returns and return rate,
+payables outstanding; purchases vs returns trend; most procured items (value /
+qty); spend by item group; top suppliers; most returned items; items on open
+Purchase Orders with overdue flags; latest register lines. Figures come from the
+Procurement Register, so the two always agree. Also shows **purchase price
+changes**: items whose average cost per stock unit rose or fell against the
+previous period, ranked by cost impact.
+
+### Stock Dashboard
+
+Stock value, stock in / out, transfers, items below reorder level,
+negative stock, slow-moving value; in / out / transfers trend; value by warehouse and item
+group; fast movers (issued / received); most returned (from customers / to
+suppliers); highest stock value; reorder alerts; slow and non-moving stock with
+last issue date; days of stock cover.
+
+**Transfers between warehouses / branches**: value and entries (KPI and trend),
+top transfer routes (from → to), most transferred items, recent transfers with
+who raised them. Company-wide in / out figures leave transfers out so moving
+stock doesn't inflate both; with a Warehouse filter, transfers crossing that
+warehouse's boundary count as stock in or out for it. Stock reconciliations are
+excluded from movement.
+
+### Sales Dashboard
+
+Total sales, invoices, average invoice, customers billed and new customers,
+returns and return rate, receivables and overdue; sales vs returns trend; most
+sold items (value / qty); gross profit and margin (net sales less valuation of
+stock issued on sales documents); **sales team leaderboard** ranked by the user
+who raised each Sales Invoice, with full name and email; sales by item group
+and territory; top customers with
+amounts owed; most returned items; pending deliveries on open Sales Orders;
+latest sales lines.
+
+### Accounting Dashboard
+
+Revenue, expenses, net profit and margin, cash & bank, receivables, payables,
+collections, withholding; income vs expenses trend; receivables and payables
+ageing; customers with the highest debt (overdue, 90+, credit limit, sales this
+period); top customers by sales; suppliers owed most; top expense heads;
+collections vs payments; withholding by customers and on suppliers; working
+capital health (DSO, DPO, collection rate, overdue share).
+
+- Receivables and payables use the Payment Ledger as at the To date.
+- Withholding accounts are those on any Tax Withholding Category for the company,
+  or with "Withholding" / "WHT" in the account name.
+
+### Install
+
+```bash
+cd ~/frappe-bench
+bench get-app https://github.com/codex-newton/aqiq_dashboards --branch V1.0.0
+bench --site <site> install-app aqiq_dashboards
+bench --site <site> migrate
+bench build --app aqiq_dashboards
+bench restart
+```
+
+Requires ERPNext v15 or v16.
+
+### License
+
+MIT
