@@ -874,7 +874,7 @@ class SalesDashboard extends aqiq_dashboards.Dashboard {
 			</div>
 			${this.card("sales_persons", __("Sales Team Leaderboard"), __("Ranked by the user who raised each Sales Invoice"))}
 			<div class="aqd-grid aqd-grid-1-1">
-				${this.card("territories", __("Sales by Territory"), __("Share of sales"), { chart: true, height: 200 })}
+				${this.card("cost_centers", __("Sales by Cost Center"), __("Share of sales"), { chart: true, height: 200 })}
 				${this.card("returned", __("Most Returned Items"), __("Credit notes in the period"), { chart: true })}
 			</div>
 			${this.card("open_orders", __("Pending Deliveries"), __("Open Sales Orders awaiting delivery (all dates)"))}
@@ -926,7 +926,7 @@ class SalesDashboard extends aqiq_dashboards.Dashboard {
 		});
 
 		this.sales_team("sales_persons", d.sales_persons);
-		this.donut("territories", d.territories.labels, d.territories.values, { center_label: __("Sales") });
+		this.donut("cost_centers", d.cost_centers.labels, d.cost_centers.values, { center_label: __("Sales") });
 
 		this.hbar("returned", d.top_returned, {
 			label: (r) => r.item_name || r.item_code, value: (r) => r.amount, color: this.c("red"),

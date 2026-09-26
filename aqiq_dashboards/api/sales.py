@@ -30,6 +30,8 @@ from aqiq_dashboards.api.utils import (
 
 LINE_GROSS = "sii.base_net_amount * (1 + IFNULL(si.base_total_taxes_and_charges / NULLIF(si.base_net_total, 0), 0))"
 REGISTER_PREVIEW = 15
+# line cost center, falling back to the invoice's own cost center
+COST_CENTER = "COALESCE(NULLIF(sii.cost_center, ''), si.cost_center)"
 
 
 @frappe.whitelist()
@@ -58,7 +60,7 @@ def build(f, period):
 		"top_returned": items["returned"],
 		"top_customers": top_customers(f, k["total"]),
 		"sales_persons": sales_persons(f, k["total"]),
-		"territories": split_other(grouped(f, "si.territory"), keep=7),
+		"cost_centers": split_other(grouped(f, COST_CENTER, lines=True), keep=7),
 		"item_groups": split_other(items["groups"]),
 		"open_orders": open_orders(f),
 		"register": register_preview(f, items["lines"]),
@@ -213,8 +215,8 @@ def item_rollup(f, top=TOP_N):
 	return rollup_items(rows, top)
 
 
-def grouped(f, field):
-	source, where, values, gross, _net = scope(f)
+def grouped(f, field, lines=False):
+	source, where, values, gross, _net = scope(f, lines=lines)
 	return frappe.db.sql(
 		f"""
 		SELECT {field} AS label, SUM({gross}) AS value

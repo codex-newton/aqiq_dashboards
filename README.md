@@ -118,7 +118,7 @@ daily sales heatmap; most
 sold items (value / qty); gross profit and margin (net sales less valuation of
 stock issued on sales documents); **sales team leaderboard** ranked by the user
 who raised each Sales Invoice, with full name and email; sales by item group
-and territory; top customers with
+and cost center; top customers with
 amounts owed; most returned items; pending deliveries on open Sales Orders;
 latest sales lines.
 
