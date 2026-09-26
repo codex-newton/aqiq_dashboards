@@ -1,23 +1,34 @@
 // Copyright (c) 2026, Aqiq Solutions Limited
 // For license information, please see license.txt
 //
-// Shared base for every Aqiq dashboard page.
-//  - full-width canvas (lifts the desk's container cap, like the harvesting dashboard)
-//  - filter bar, Daily/Monthly/Quarterly/Annually toggle, light/dark toggle (light default)
-//  - loads once per visit; Refresh rebuilds the server-side cache
-//  - visuals: KPI tiles with sparklines, Chart.js combo / horizontal bar / donut charts,
-//    SVG gauges, segmented ageing bars and a calendar heatmap
+// Shared base for every Aqiq dashboard page. Follows the harvesting dashboard pattern:
+//  - this file is copied into each page's own .js by build_pages.py, so a page ships
+//    everything it needs with the page itself (no app_include, no bench build, nothing
+//    for a browser or Cloudflare to serve stale)
+//  - renders into page.body and lifts the desk container cap: true full width
+//  - filter bar lives inside the body (frappe.ui.form.make_control), sticky at the top
+//  - frappe.call with callback / always; numbers and tables render first, charts after
+//    Chart.js loads, and a failed Chart.js load never blocks the page
 // Each page subclasses aqiq_dashboards.Dashboard and implements layout() and render().
 
 frappe.provide("aqiq_dashboards");
 
 aqiq_dashboards.THEME_KEY = "aqiq_dashboards_theme";
-aqiq_dashboards.CHART_JS = "/assets/aqiq_dashboards/js/lib/chart.umd.min.js";
+aqiq_dashboards.CHART_SOURCES = [
+	"/assets/aqiq_dashboards/js/lib/chart.umd.min.js",
+	"https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js",
+];
+
+aqiq_dashboards.quarter_start = function () {
+	const t = frappe.datetime.str_to_obj(frappe.datetime.get_today());
+	const m = Math.floor(t.getMonth() / 3) * 3;
+	return frappe.datetime.obj_to_str(new Date(t.getFullYear(), m, 1));
+};
 
 aqiq_dashboards.PERIOD_PRESETS = {
 	Daily: () => [frappe.datetime.add_days(frappe.datetime.get_today(), -29), frappe.datetime.get_today()],
 	Monthly: () => [frappe.datetime.add_months(frappe.datetime.month_start(), -11), frappe.datetime.get_today()],
-	Quarterly: () => [frappe.datetime.add_months(frappe.datetime.quarter_start(), -9), frappe.datetime.get_today()],
+	Quarterly: () => [frappe.datetime.add_months(aqiq_dashboards.quarter_start(), -9), frappe.datetime.get_today()],
 	Annually: () => [frappe.datetime.add_months(frappe.datetime.year_start(), -48), frappe.datetime.get_today()],
 };
 
@@ -27,94 +38,132 @@ aqiq_dashboards.ICONS = {
 	refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
 };
 
+/** Load Chart.js from the app, falling back to the CDN. Always resolves (never blocks the page). */
 aqiq_dashboards.load_chartjs = function () {
 	if (window.Chart) return Promise.resolve();
-	if (!aqiq_dashboards._chartjs) {
-		aqiq_dashboards._chartjs = new Promise((resolve) => frappe.require(aqiq_dashboards.CHART_JS, resolve));
-	}
+	if (aqiq_dashboards._chartjs) return aqiq_dashboards._chartjs;
+	aqiq_dashboards._chartjs = new Promise((resolve) => {
+		const sources = aqiq_dashboards.CHART_SOURCES.slice();
+		const next = () => {
+			if (window.Chart || !sources.length) return resolve();
+			const s = document.createElement("script");
+			s.src = sources.shift();
+			s.onload = () => resolve();
+			s.onerror = next;
+			document.head.appendChild(s);
+		};
+		next();
+		setTimeout(resolve, 10000);
+	});
 	return aqiq_dashboards._chartjs;
 };
 
 aqiq_dashboards.Dashboard = class Dashboard {
 	/**
-	 * cfg: { title, subtitle, method, filters: [page field defs], periods: true, default_period: "Monthly" }
+	 * cfg: { title, method, filters: [{ fieldname, label, fieldtype, options }], periods: true, default_period }
 	 * Subclasses implement layout() -> HTML string and render().
 	 */
 	constructor(page, cfg) {
 		this.page = page;
+		this.$wrapper = $(page.body);
 		this.cfg = Object.assign({ periods: true, default_period: "Monthly", filters: [] }, cfg);
 		this.period = this.cfg.default_period;
 		this.theme = this.load_theme();
 		this.charts = {};
-		this.request_id = 0;
-		this.silent = false;
 		this.data = null;
+		this._loading = false;
+		this._pending = false;
+		this._suspend = false;
 
+		this.make_shell();
 		this.full_width();
 		this.make_filters();
-		this.make_shell();
 		this.bind();
 
 		const [from, to] = aqiq_dashboards.PERIOD_PRESETS[this.period]();
-		this.silent = true;
-		Promise.all([this.fields.from_date.set_value(from), this.fields.to_date.set_value(to)]).then(() => {
-			this.silent = false;
-			this.show();
-		});
+		this._suspend = true;
+		this.fields.from_date.set_value(from);
+		this.fields.to_date.set_value(to);
+		this._suspend = false;
+		this.show();
 	}
 
 	// ---------- page chrome ----------
 
 	full_width() {
-		// Same approach as the harvesting dashboard: lift the desk container cap for this page only.
-		const $main = $(this.page.main);
-		$main.closest(".container").css({
+		// Exactly as the harvesting dashboard: lift the desk container cap for this page only.
+		this.$wrapper.closest(".container").css({
 			"max-width": "100%", width: "100%", "padding-left": "0", "padding-right": "0", margin: "0",
 		});
-		$main.closest(".page-body").css({ "max-width": "100%", padding: "0" });
-		$(this.page.wrapper).find(".page-head .container").css({ "max-width": "100%", "padding-left": "30px", "padding-right": "30px" });
-	}
-
-	make_filters() {
-		const change = () => !this.silent && this.refresh();
-		this.fields = {};
-		[
-			{
-				fieldname: "company", label: __("Company"), fieldtype: "Link", options: "Company",
-				default: frappe.defaults.get_user_default("Company"), reqd: 1,
-			},
-			{ fieldname: "from_date", label: __("From"), fieldtype: "Date", reqd: 1 },
-			{ fieldname: "to_date", label: __("To"), fieldtype: "Date", reqd: 1 },
-			...this.cfg.filters,
-		].forEach((df) => {
-			this.fields[df.fieldname] = this.page.add_field(Object.assign({}, df, { change }));
-		});
+		this.$wrapper.closest(".page-body").css({ "max-width": "100%", padding: "0" });
 	}
 
 	make_shell() {
 		const periods = this.cfg.periods
-			? `<div class="aqd-seg" role="group">${Object.keys(aqiq_dashboards.PERIOD_PRESETS).map((p) =>
-				`<button type="button" data-period="${p}" class="${p === this.period ? "active" : ""}">${__(p)}</button>`).join("")}</div>`
+			? `<div class="aqd-filter aqd-filter-period">
+				<label>${__("Period")}</label>
+				<div class="aqd-seg" role="group">${Object.keys(aqiq_dashboards.PERIOD_PRESETS).map((p) =>
+					`<button type="button" data-period="${p}" class="${p === this.period ? "active" : ""}">${__(p)}</button>`).join("")}</div>
+			</div>`
 			: "";
+		const filters = [
+			{ fieldname: "company", label: __("Company") },
+			{ fieldname: "from_date", label: __("From Date") },
+			{ fieldname: "to_date", label: __("To Date") },
+			...this.cfg.filters,
+		];
 
-		this.$root = $(`
+		this.$wrapper.html(`
 			<div class="aqd" data-theme="${this.theme}">
-				<div class="aqd-toolbar">
-					<div>
-						<div class="aqd-heading">${this.cfg.title}</div>
-						<div class="aqd-range"></div>
-					</div>
-					<div class="aqd-toolbar-right">
-						<span class="aqd-updated"></span>
-						${periods}
-						<button type="button" class="aqd-icon-btn" data-action="refresh" title="${__("Refresh")}">${aqiq_dashboards.ICONS.refresh}</button>
+				<div class="aqd-filter-bar">
+					${periods}
+					${filters.map((df) => `
+						<div class="aqd-filter">
+							<label>${df.label}</label>
+							<div class="aqd-control" data-control="${df.fieldname}"></div>
+						</div>`).join("")}
+					<div class="aqd-filter aqd-filter-actions">
+						<button type="button" class="aqd-icon-btn primary" data-action="refresh" title="${__("Refresh now")}">${aqiq_dashboards.ICONS.refresh}</button>
 						<button type="button" class="aqd-icon-btn" data-action="theme"></button>
 					</div>
 				</div>
-				<div class="aqd-content">${this.layout()}</div>
+				<div class="aqd-body">
+					<div class="aqd-toolbar">
+						<div>
+							<div class="aqd-heading">${this.cfg.title}</div>
+							<div class="aqd-range"></div>
+						</div>
+						<span class="aqd-updated"></span>
+					</div>
+					<div class="aqd-error" hidden></div>
+					<div class="aqd-content">${this.layout()}</div>
+				</div>
 			</div>
-		`).appendTo(this.page.main);
+		`);
+		this.$root = this.$wrapper.find(".aqd");
 		this.update_theme_button();
+	}
+
+	make_filters() {
+		const on_change = () => {
+			if (!this._suspend) this.auto_refresh();
+		};
+		this.fields = {};
+		[
+			{ fieldname: "company", fieldtype: "Link", options: "Company", placeholder: __("Company") },
+			{ fieldname: "from_date", fieldtype: "Date", placeholder: __("From") },
+			{ fieldname: "to_date", fieldtype: "Date", placeholder: __("To") },
+			...this.cfg.filters.map((df) => Object.assign({ placeholder: df.label }, df)),
+		].forEach((df) => {
+			this.fields[df.fieldname] = frappe.ui.form.make_control({
+				parent: this.$root.find(`[data-control="${df.fieldname}"]`),
+				df: Object.assign({}, df, { label: "", change: on_change }),
+				render_input: true,
+			});
+		});
+		this._suspend = true;
+		this.fields.company.set_value(frappe.defaults.get_user_default("Company") || "");
+		this._suspend = false;
 	}
 
 	bind() {
@@ -139,66 +188,98 @@ aqiq_dashboards.Dashboard = class Dashboard {
 		return out;
 	}
 
+	auto_refresh() {
+		clearTimeout(this._timer);
+		this._timer = setTimeout(() => {
+			if (JSON.stringify(this.get_filters()) !== this._last) this.refresh();
+		}, 500);
+	}
+
 	apply_period(period) {
 		this.period = period;
 		this.$root.find("[data-period]").removeClass("active").filter(`[data-period="${period}"]`).addClass("active");
 		const [from, to] = aqiq_dashboards.PERIOD_PRESETS[period]();
-		this.silent = true;
-		Promise.all([this.fields.from_date.set_value(from), this.fields.to_date.set_value(to)]).then(() => {
-			this.silent = false;
-			this.refresh();
-		});
+		this._suspend = true;
+		this.fields.from_date.set_value(from);
+		this.fields.to_date.set_value(to);
+		this._suspend = false;
+		this.refresh();
 	}
 
-	apply_route_options(ro) {
-		if (ro.period && aqiq_dashboards.PERIOD_PRESETS[ro.period]) {
-			this.period = ro.period;
-			this.$root.find("[data-period]").removeClass("active").filter(`[data-period="${ro.period}"]`).addClass("active");
-		}
-		this.silent = true;
-		return Promise.all(
-			Object.entries(ro).filter(([k]) => this.fields[k]).map(([k, v]) => this.fields[k].set_value(v))
-		).then(() => {
-			this.silent = false;
-		});
-	}
-
-	/** Called on first load and every time the page is shown: loads only when needed. */
+	/** Called on first load and each time the page is shown: loads only when needed. */
 	show() {
 		const ro = frappe.route_options;
 		if (ro && Object.keys(ro).some((k) => this.fields[k] || k === "period")) {
 			frappe.route_options = null;
-			return this.apply_route_options(ro).then(() => this.refresh());
+			if (ro.period && aqiq_dashboards.PERIOD_PRESETS[ro.period]) {
+				this.period = ro.period;
+				this.$root.find("[data-period]").removeClass("active").filter(`[data-period="${ro.period}"]`).addClass("active");
+			}
+			this._suspend = true;
+			Object.entries(ro).forEach(([k, v]) => this.fields[k] && this.fields[k].set_value(v));
+			this._suspend = false;
+			return this.refresh();
 		}
-		if (!this.data && !this.loading) this.refresh();
+		if (!this.data) this.refresh();
 	}
 
 	// ---------- data ----------
 
 	refresh(force = false) {
+		if (this._loading) {
+			this._pending = true;
+			return;
+		}
 		const f = this.get_filters();
-		if (!f.company || !f.from_date || !f.to_date) return;
+		if (!f.company || !f.from_date || !f.to_date) {
+			// dates are set asynchronously by the controls; try again shortly
+			clearTimeout(this._retry);
+			this._retry = setTimeout(() => this.refresh(force), 300);
+			return;
+		}
 
-		const id = ++this.request_id;
-		this.loading = true;
+		this._loading = true;
+		this._last = JSON.stringify(f);
 		this.$root.addClass("aqd-loading");
+		this.$root.find(".aqd-error").prop("hidden", true);
 		this.$root.find(".aqd-range").text(`${this.date(f.from_date)} – ${this.date(f.to_date)}`);
 
-		Promise.all([
-			aqiq_dashboards.load_chartjs(),
-			document.fonts ? document.fonts.ready : null, // charts measure labels; wait for Montserrat
-			frappe.call({ method: this.cfg.method, args: Object.assign({}, f, { refresh: force ? 1 : 0 }) }),
-		]).then(([_lib, _fonts, r]) => {
-			if (id !== this.request_id) return; // superseded by a newer request
-			this.data = r.message;
-			this.render();
-			this.$root.find(".aqd-updated").text(__("Updated {0}", [frappe.datetime.now_time().slice(0, 5)]));
-		}).finally(() => {
-			if (id === this.request_id) {
-				this.loading = false;
+		frappe.call({
+			method: this.cfg.method,
+			args: Object.assign({}, f, { refresh: force ? 1 : 0 }),
+			callback: (r) => {
+				this.data = r.message || null;
+				if (!this.data) return;
+				this.safe_render();
+				const now = new Date();
+				this.$root.find(".aqd-updated").text(__("Updated {0}", [
+					`${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`]));
+				if (!window.Chart) aqiq_dashboards.load_chartjs().then(() => window.Chart && this.safe_render());
+			},
+			error: () => this.show_error(__("The dashboard could not load its data. Check the Error Log for details.")),
+			always: () => {
+				this._loading = false;
 				this.$root.removeClass("aqd-loading");
-			}
+				if (this._pending) {
+					this._pending = false;
+					this.auto_refresh();
+				}
+			},
 		});
+	}
+
+	/** Render, and if anything throws, show it on the page rather than leaving it blank. */
+	safe_render() {
+		try {
+			this.render();
+		} catch (e) {
+			console.error(e); // eslint-disable-line no-console
+			this.show_error(`${__("Something went wrong drawing this dashboard")}: ${this.esc(e.message)}`);
+		}
+	}
+
+	show_error(msg) {
+		this.$root.find(".aqd-error").html(msg).prop("hidden", false);
 	}
 
 	// ---------- theme ----------
@@ -385,7 +466,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 
 	_chart(key, config) {
 		const canvas = this.$root.find(`canvas[data-chart="${key}"]`)[0];
-		if (!canvas || !window.Chart) return null;
+		if (!canvas || !window.Chart) return null; // drawn once Chart.js has loaded
 		if (this.charts[key]) this.charts[key].destroy();
 		$(canvas).parent().find(".aqd-empty").remove();
 		$(canvas).show();

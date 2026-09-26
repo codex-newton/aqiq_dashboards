@@ -22,13 +22,28 @@ Professional dashboards and reports for ERPNext, by Aqiq Solutions Limited.
 - Period toggle on every dashboard: Daily, Monthly, Quarterly, Annually. It sets
   the chart grouping and a preset date range; dates can still be edited.
 - KPIs compare against the previous period of the same length.
-- Full-width canvas: each dashboard lifts the desk's container width cap for its own page.
+- Full width, the same way as the harvesting dashboard: each page renders into `page.body`,
+  lifts the desk container cap, and puts its filter bar inside the body (sticky at the top).
 - Visual first: KPI tiles with sparklines, combo trend charts, ranked horizontal bars,
   donuts with share legends, gauges for ratios, segmented ageing bars and a daily
   sales heatmap. Tables are kept only where rows matter (registers, reorders, orders).
-- Charts use Chart.js 4.4, bundled in the app (`public/js/lib`) and loaded only on
-  dashboard pages; no CDN needed.
+- Charts use Chart.js 4.4, loaded from the app (`public/js/lib`) with the CDN as a fallback.
+  Numbers and tables render first; charts draw when Chart.js arrives, and a failed load
+  never blocks the page.
 - Styling is scoped under `.aqd`, so the rest of the desk is unaffected.
+
+### Structure (same pattern as the harvesting dashboard)
+
+Every page folder carries its own complete `.js` and `.css`, which Frappe sends with the
+page. There are no `app_include_js` / `app_include_css` hooks and no bundle, so nothing
+depends on `bench build` and a stale static file can never break a dashboard.
+
+The shared code lives once in `page_src/` (`_base.js`, `_theme.css`, one file per page).
+After editing it, regenerate the page files:
+
+```bash
+python3 build_pages.py
+```
 
 ### Performance
 
@@ -130,7 +145,6 @@ cd ~/frappe-bench
 bench get-app https://github.com/codex-newton/aqiq_dashboards --branch V1.0.0
 bench --site <site> install-app aqiq_dashboards
 bench --site <site> migrate
-bench build --app aqiq_dashboards
 bench restart
 ```
 
