@@ -2,19 +2,45 @@
 # For license information, please see license.txt
 #
 # Helpers shared by every dashboard API.
+#
+# Performance rules the dashboards follow:
+#   - aggregate in SQL (GROUP BY / LIMIT); never pull document lines into Python
+#   - trends are grouped by date in SQL, then folded into period buckets
+#   - each dashboard payload is cached per filter set for CACHE_TTL seconds;
+#     the Refresh button passes refresh=1 to rebuild it
+
+import hashlib
+import json
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, date_diff, flt, getdate
+from frappe.utils import add_days, cint, date_diff, flt, getdate
 from frappe.utils.nestedset import get_descendants_of
 
 PERIODS = ("Daily", "Monthly", "Quarterly", "Annually")
 TOP_N = 10
+CACHE_TTL = 300  # seconds
 
 
 def check_access(doctype):
 	if not frappe.has_permission(doctype, "read"):
 		frappe.throw(_("Not permitted to view {0} data").format(_(doctype)), frappe.PermissionError)
+
+
+def cached(name, filters, builder, refresh=False):
+	"""Return builder() from the Redis cache, keyed by dashboard name and filters."""
+	payload = json.dumps({k: str(v) for k, v in sorted(filters.items()) if v not in (None, "")}, sort_keys=True)
+	key = f"aqiq_dashboards:{name}:{frappe.local.site}:{hashlib.md5(payload.encode()).hexdigest()}"
+	cache = frappe.cache()
+
+	if not cint(refresh):
+		hit = cache.get_value(key)
+		if hit is not None:
+			return hit
+
+	data = builder()
+	cache.set_value(key, data, expires_in_sec=CACHE_TTL)
+	return data
 
 
 def parse_range(from_date, to_date, period):
@@ -53,54 +79,74 @@ def bucket(d, period):
 	return str(d.year), str(d.year)
 
 
-def empty_buckets(from_date, to_date, period, series):
-	"""Every bucket in the range, each holding zeroed series, so gaps chart as zero."""
-	out = {}
+def fold_trend(rows, date_field, series, from_date, to_date, period):
+	"""Fold per-date SQL rows into period buckets; every bucket in range is present so gaps chart as zero.
+	`series` maps output series name -> row field."""
+	buckets = {}
 	d = from_date
 	while d <= to_date:
 		key, label = bucket(d, period)
-		if key not in out:
-			out[key] = {"label": label, **{s: 0 for s in series}}
+		if key not in buckets:
+			buckets[key] = {"label": label, **{s: 0.0 for s in series}}
 		d = add_days(d, 1)
+
+	for r in rows:
+		b = buckets.get(bucket(r[date_field], period)[0])
+		if b:
+			for s, field in series.items():
+				b[s] += flt(r.get(field))
+
+	ordered = [buckets[k] for k in sorted(buckets)]
+	out = {"labels": [b["label"] for b in ordered]}
+	for s in series:
+		out[s] = [flt(b[s], 2) for b in ordered]
 	return out
 
 
-def trend_payload(buckets, series):
-	ordered = [buckets[k] for k in sorted(buckets)]
-	payload = {"labels": [b["label"] for b in ordered]}
-	for s in series:
-		payload[s] = [flt(b[s], 2) for b in ordered]
-	return payload
+def daily_series(rows, date_field, field):
+	"""{ 'YYYY-MM-DD': value } for calendar heatmaps."""
+	out = {}
+	for r in rows:
+		k = getdate(r[date_field]).strftime("%Y-%m-%d")
+		out[k] = out.get(k, 0) + flt(r.get(field))
+	return out
 
 
-def split_other(pairs, keep=6):
-	"""Sorted (label, value) pairs; everything past `keep` folds into Other."""
+def split_other(rows, label_field="label", value_field="value", keep=6):
+	"""Sorted rows -> {labels, values}; everything past `keep` folds into Other."""
+	pairs = [(r[label_field] or _("Uncategorised"), flt(r[value_field])) for r in rows]
 	pairs = sorted(pairs, key=lambda d: d[1], reverse=True)
 	if len(pairs) > keep + 1:
 		pairs = pairs[:keep] + [(_("Other"), sum(v for _k, v in pairs[keep:]))]
 	return {"labels": [k for k, _v in pairs], "values": [flt(v, 2) for _k, v in pairs]}
 
 
-def rank_items(rows, qty_field="stock_qty", amount_field="gross_amount", doc_field="invoice", absolute=False, top=TOP_N):
-	"""Aggregate line rows per item; returns two lists sorted by amount and by qty."""
-	agg = {}
+def pct_change(curr, prev):
+	return ((flt(curr) - flt(prev)) / abs(flt(prev)) * 100) if flt(prev) else None
+
+
+def rollup_items(rows, top=TOP_N):
+	"""Fold (item_code, item_group, is_return) SQL rows into top items by value and qty,
+	returned items, item-group totals, distinct item count and line count.
+	Shared by the sales and procurement roll-ups."""
+	sold, returned, groups = {}, {}, {}
 	for r in rows:
-		a = agg.setdefault(
-			r.item_code,
-			{"item_code": r.item_code, "item_name": r.item_name, "uom": r.get("stock_uom") or r.get("uom"),
-			 "qty": 0, "amount": 0, "docs": set()},
-		)
-		a["qty"] += flt(r.get(qty_field))
-		a["amount"] += flt(r.get(amount_field))
-		a["docs"].add(r.get(doc_field))
+		target = returned if r.is_return else sold
+		a = target.setdefault(r.item_code, frappe._dict(
+			item_code=r.item_code, item_name=r.item_name, uom=r.uom, qty=0, amount=0, docs=0))
+		a.qty += abs(flt(r.qty))
+		a.amount += abs(flt(r.amount))
+		a.docs += r.docs or 0
+		if not r.is_return:
+			g = r.item_group or ""
+			groups[g] = groups.get(g, 0) + flt(r.amount)
 
-	items = []
-	for a in agg.values():
-		if absolute:
-			a["qty"], a["amount"] = abs(a["qty"]), abs(a["amount"])
-		a["docs"] = len(a["docs"])
-		items.append(a)
-
-	by_amount = sorted(items, key=lambda a: a["amount"], reverse=True)[:top]
-	by_qty = sorted(items, key=lambda a: a["qty"], reverse=True)[:top]
-	return by_amount, by_qty
+	sold_list = list(sold.values())
+	return {
+		"top_value": sorted(sold_list, key=lambda a: a.amount, reverse=True)[:top],
+		"top_qty": sorted(sold_list, key=lambda a: a.qty, reverse=True)[:top],
+		"returned": sorted(returned.values(), key=lambda a: a.amount, reverse=True)[:top],
+		"groups": [{"label": g, "value": v} for g, v in groups.items()],
+		"count": len(sold),
+		"lines": sum(r.line_count or 0 for r in rows),
+	}

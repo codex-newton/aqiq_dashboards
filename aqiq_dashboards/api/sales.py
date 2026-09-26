@@ -2,185 +2,310 @@
 # For license information, please see license.txt
 #
 # Data source for the Sales Dashboard page.
-# One line per submitted Sales Invoice item. VAT per line is the invoice's
-# total taxes apportioned by the line's share of the invoice net total, so
-# "incl. VAT" figures reconcile to invoice grand totals (before rounding).
+#
+# Everything is aggregated in SQL:
+#   - invoice-level figures read Sales Invoice headers only (no line scan) unless an
+#     Item Group filter is set;
+#   - every item-level figure (top items by value and qty, returns, item groups,
+#     item and line counts) comes from ONE grouped scan of invoice lines.
+# A line's amount incl. VAT is its net amount grossed up by the invoice's
+# tax-to-net ratio, so line totals reconcile to invoice grand totals.
 
 import frappe
-from frappe import _
-from frappe.utils import flt, getdate, nowdate
+from frappe.utils import flt, nowdate
 
 from aqiq_dashboards.api.utils import (
 	TOP_N,
-	bucket,
+	cached,
 	check_access,
 	company_currency,
-	empty_buckets,
+	daily_series,
+	fold_trend,
 	parse_range,
 	previous_range,
-	rank_items,
+	rollup_items,
 	split_other,
-	trend_payload,
 	tree_values,
 )
 
-REGISTER_PREVIEW = 50
+LINE_GROSS = "sii.base_net_amount * (1 + IFNULL(si.base_total_taxes_and_charges / NULLIF(si.base_net_total, 0), 0))"
+REGISTER_PREVIEW = 15
 
 
 @frappe.whitelist()
-def get_dashboard_data(company, from_date, to_date, period="Monthly", customer=None, item_group=None, **kwargs):
+def get_dashboard_data(company, from_date, to_date, period="Monthly", customer=None, item_group=None, refresh=0, **kwargs):
 	check_access("Sales Invoice")
 	from_date, to_date, period = parse_range(from_date, to_date, period)
-
 	f = frappe._dict(company=company, from_date=from_date, to_date=to_date, customer=customer, item_group=item_group)
-	lines = get_sales_lines(f)
-	sales = [r for r in lines if not r.is_return]
-	returns = [r for r in lines if r.is_return]
+	return cached("sales", dict(f, period=period), lambda: build(f, period), refresh)
 
-	prev_from, prev_to = previous_range(from_date, to_date)
-	prev_sales = [r for r in get_sales_lines(frappe._dict(f, from_date=prev_from, to_date=prev_to)) if not r.is_return]
 
-	top_value, top_qty = rank_items(sales)
-	top_returned, _unused = rank_items(returns, absolute=True)
+def build(f, period):
+	prev_from, prev_to = previous_range(f.from_date, f.to_date)
+	prev = frappe._dict(f, from_date=prev_from, to_date=prev_to)
 
+	daily = by_date(f)
+	items = item_rollup(f)
+	k = kpis(f, prev, items)
 	return {
-		"currency": company_currency(company),
-		"kpis": _kpis(f, sales, returns, prev_sales),
-		"trend": _trend(sales, returns, from_date, to_date, period),
-		"top_items_value": top_value,
-		"top_items_qty": top_qty,
-		"top_returned": top_returned,
-		"top_customers": _top_customers(company, sales),
-		"sales_persons": sales_persons(sales, returns),
-		"territories": _ranked_by(sales, "territory"),
-		"item_groups": split_other(_sum_by(sales, "item_group").items()),
-		"open_orders": _open_orders(f),
-		"register": _register_preview(lines),
+		"currency": company_currency(f.company),
+		"kpis": k,
+		"trend": fold_trend(daily, "posting_date", {"sales": "sales", "returns": "returns", "invoices": "invoices"},
+			f.from_date, f.to_date, period),
+		"calendar": daily_series(daily, "posting_date", "sales"),
+		"top_items_value": items["top_value"],
+		"top_items_qty": items["top_qty"],
+		"top_returned": items["returned"],
+		"top_customers": top_customers(f, k["total"]),
+		"sales_persons": sales_persons(f, k["total"]),
+		"territories": split_other(grouped(f, "si.territory"), keep=7),
+		"item_groups": split_other(items["groups"]),
+		"open_orders": open_orders(f),
+		"register": register_preview(f, items["lines"]),
 	}
 
 
-def get_sales_lines(f):
-	conditions = [
+# ---------- scope ----------
+
+
+def scope(f, lines=None):
+	"""FROM, WHERE, values and the gross / net expressions for invoice-level or line-level reads."""
+	lines = lines or bool(f.item_group)
+	values = dict(f)
+	where = [
 		"si.docstatus = 1",
 		"si.company = %(company)s",
 		"si.posting_date BETWEEN %(from_date)s AND %(to_date)s",
 	]
-	values = dict(f)
 	if f.customer:
-		conditions.append("si.customer = %(customer)s")
-	if f.item_group:
-		conditions.append("sii.item_group IN %(item_groups)s")
-		values["item_groups"] = tree_values("Item Group", f.item_group)
+		where.append("si.customer = %(customer)s")
 
-	rows = frappe.db.sql(
+	if lines:
+		source = "`tabSales Invoice Item` sii INNER JOIN `tabSales Invoice` si ON si.name = sii.parent"
+		if f.item_group:
+			where.append("sii.item_group IN %(item_groups)s")
+			values["item_groups"] = tree_values("Item Group", f.item_group)
+		return source, " AND ".join(where), values, LINE_GROSS, "sii.base_net_amount"
+
+	return "`tabSales Invoice` si", " AND ".join(where), values, "si.base_grand_total", "si.base_net_total"
+
+
+# ---------- figures ----------
+
+
+def totals(f):
+	source, where, values, gross, net = scope(f)
+	return frappe.db.sql(
 		f"""
 		SELECT
-			si.posting_date,
-			si.name AS invoice,
-			si.customer,
-			si.customer_name,
-			si.territory,
-			si.owner,
-			si.is_return,
-			si.base_net_total,
-			si.base_total_taxes_and_charges,
-			sii.item_code,
-			sii.item_name,
-			sii.item_group,
-			sii.qty,
-			sii.uom,
-			sii.stock_qty,
-			sii.stock_uom,
-			sii.base_net_amount AS net_amount
-		FROM `tabSales Invoice Item` sii
-		INNER JOIN `tabSales Invoice` si ON si.name = sii.parent
-		WHERE {" AND ".join(conditions)}
-		ORDER BY si.posting_date, si.name, sii.idx
+			SUM(CASE WHEN si.is_return = 0 THEN {gross} ELSE 0 END) AS sales,
+			-SUM(CASE WHEN si.is_return = 1 THEN {gross} ELSE 0 END) AS returns,
+			SUM({net}) AS net_sales,
+			SUM(CASE WHEN si.is_return = 0 THEN {gross} - {net} ELSE 0 END) AS vat,
+			COUNT(DISTINCT CASE WHEN si.is_return = 0 THEN si.name END) AS invoices,
+			COUNT(DISTINCT CASE WHEN si.is_return = 0 THEN si.customer END) AS customers
+		FROM {source}
+		WHERE {where}
 		""",
 		values,
 		as_dict=True,
-	)
-
-	for r in rows:
-		share = flt(r.net_amount) / flt(r.base_net_total) if flt(r.base_net_total) else 0
-		r.vat_amount = flt(flt(r.base_total_taxes_and_charges) * share, 2)
-		r.gross_amount = flt(r.net_amount) + r.vat_amount
-		r.pop("base_net_total", None)
-		r.pop("base_total_taxes_and_charges", None)
-	return rows
+	)[0]
 
 
-def _sum_by(rows, field):
-	out = {}
-	for r in rows:
-		k = r.get(field) or _("Uncategorised")
-		out[k] = out.get(k, 0) + flt(r.gross_amount)
-	return out
+def kpis(f, prev, items):
+	now, before = totals(f), totals(prev)
+	sales, invoices = flt(now.sales), now.invoices or 0
+	net_sales = flt(now.net_sales)
+	cogs = cost_of_sales(f)
+	gross_profit = net_sales - cogs
 
+	new_customers = frappe.db.sql(
+		f"""
+		SELECT COUNT(DISTINCT si.customer)
+		FROM `tabSales Invoice` si
+		WHERE si.docstatus = 1 AND si.is_return = 0 AND si.company = %(company)s
+			AND si.posting_date BETWEEN %(from_date)s AND %(to_date)s
+			{"AND si.customer = %(customer)s" if f.customer else ""}
+			AND NOT EXISTS (
+				SELECT 1 FROM `tabSales Invoice` p
+				WHERE p.customer = si.customer AND p.company = si.company
+					AND p.docstatus = 1 AND p.is_return = 0 AND p.posting_date < %(from_date)s
+			)
+		""",
+		dict(f),
+	)[0][0]
 
-def _kpis(f, sales, returns, prev_sales):
-	total = sum(flt(r.gross_amount) for r in sales)
-	returned = abs(sum(flt(r.gross_amount) for r in returns))
-	invoices = len({r.invoice for r in sales})
-	customers = {r.customer for r in sales}
-
-	new_customers = 0
-	if customers:
-		new_customers = frappe.db.sql(
-			"""
-			SELECT COUNT(*) FROM (
-				SELECT customer, MIN(posting_date) AS first_date
-				FROM `tabSales Invoice`
-				WHERE docstatus = 1 AND is_return = 0 AND company = %(company)s AND customer IN %(customers)s
-				GROUP BY customer
-			) t
-			WHERE t.first_date BETWEEN %(from_date)s AND %(to_date)s
-			""",
-			{"company": f.company, "customers": tuple(customers), "from_date": f.from_date, "to_date": f.to_date},
-		)[0][0]
-
+	# net of credit notes, matching the Accounting dashboard
 	receivable = frappe.db.sql(
 		f"""
-		SELECT SUM(outstanding_amount) AS amount, COUNT(name) AS count,
-			SUM(CASE WHEN due_date < %(today)s THEN outstanding_amount ELSE 0 END) AS overdue
+		SELECT SUM(outstanding_amount) AS amount,
+			SUM(CASE WHEN outstanding_amount > 0 AND due_date < %(today)s THEN outstanding_amount ELSE 0 END) AS overdue
 		FROM `tabSales Invoice`
-		WHERE docstatus = 1 AND company = %(company)s AND outstanding_amount > 0
+		WHERE docstatus = 1 AND company = %(company)s AND outstanding_amount != 0
 			{"AND customer = %(customer)s" if f.customer else ""}
 		""",
 		{"company": f.company, "customer": f.customer, "today": nowdate()},
 		as_dict=True,
 	)[0]
 
-	net_sales = sum(flt(r.net_amount) for r in sales) + sum(flt(r.net_amount) for r in returns)
-	cogs = cost_of_sales(f)
-	gross_profit = net_sales - cogs
-
 	return {
-		"total": total,
-		"total_prev": sum(flt(r.gross_amount) for r in prev_sales),
-		"net": sum(flt(r.net_amount) for r in sales),
+		"total": sales,
+		"total_prev": flt(before.sales),
+		"vat": flt(now.vat),
 		"net_sales": net_sales,
 		"cogs": cogs,
 		"gross_profit": gross_profit,
 		"gross_margin": (gross_profit / net_sales * 100) if net_sales else 0,
-		"vat": sum(flt(r.vat_amount) for r in sales),
 		"invoices": invoices,
-		"invoices_prev": len({r.invoice for r in prev_sales}),
-		"customers": len(customers),
-		"new_customers": new_customers,
-		"items": len({r.item_code for r in sales}),
-		"avg_invoice": total / invoices if invoices else 0,
-		"returns": returned,
-		"return_rate": (returned / total * 100) if total else 0,
+		"invoices_prev": before.invoices or 0,
+		"customers": now.customers or 0,
+		"new_customers": new_customers or 0,
+		"items": items["count"],
+		"avg_invoice": sales / invoices if invoices else 0,
+		"returns": flt(now.returns),
+		"return_rate": (flt(now.returns) / sales * 100) if sales else 0,
 		"receivable": flt(receivable.amount),
 		"receivable_overdue": flt(receivable.overdue),
-		"receivable_count": receivable.count or 0,
 	}
+
+
+def by_date(f):
+	source, where, values, gross, _net = scope(f)
+	return frappe.db.sql(
+		f"""
+		SELECT
+			si.posting_date,
+			SUM(CASE WHEN si.is_return = 0 THEN {gross} ELSE 0 END) AS sales,
+			-SUM(CASE WHEN si.is_return = 1 THEN {gross} ELSE 0 END) AS returns,
+			COUNT(DISTINCT CASE WHEN si.is_return = 0 THEN si.name END) AS invoices
+		FROM {source}
+		WHERE {where}
+		GROUP BY si.posting_date
+		""",
+		values,
+		as_dict=True,
+	)
+
+
+def item_rollup(f, top=TOP_N):
+	"""One grouped scan of invoice lines -> top items by value and qty, returned items,
+	item-group totals, distinct item count and line count."""
+	source, where, values, gross, _net = scope(f, lines=True)
+	rows = frappe.db.sql(
+		f"""
+		SELECT
+			sii.item_code,
+			sii.item_group,
+			si.is_return,
+			MAX(sii.item_name) AS item_name,
+			MAX(sii.stock_uom) AS uom,
+			SUM(sii.stock_qty) AS qty,
+			SUM({gross}) AS amount,
+			COUNT(DISTINCT si.name) AS docs,
+			COUNT(*) AS line_count
+		FROM {source}
+		WHERE {where}
+		GROUP BY sii.item_code, sii.item_group, si.is_return
+		""",
+		values,
+		as_dict=True,
+	)
+	return rollup_items(rows, top)
+
+
+def grouped(f, field):
+	source, where, values, gross, _net = scope(f)
+	return frappe.db.sql(
+		f"""
+		SELECT {field} AS label, SUM({gross}) AS value
+		FROM {source}
+		WHERE {where} AND si.is_return = 0
+		GROUP BY {field}
+		""",
+		values,
+		as_dict=True,
+	)
+
+
+def top_customers(f, total, top=TOP_N):
+	source, where, values, gross, _net = scope(f)
+	rows = frappe.db.sql(
+		f"""
+		SELECT
+			si.customer,
+			MAX(si.customer_name) AS customer_name,
+			SUM({gross}) AS amount,
+			COUNT(DISTINCT si.name) AS invoices
+		FROM {source}
+		WHERE {where} AND si.is_return = 0
+		GROUP BY si.customer
+		ORDER BY amount DESC
+		LIMIT {int(top)}
+		""",
+		values,
+		as_dict=True,
+	)
+	if not rows:
+		return rows
+
+	total = flt(total) or 1
+	owed = dict(
+		frappe.db.sql(
+			"""
+			SELECT customer, SUM(outstanding_amount) FROM `tabSales Invoice`
+			WHERE docstatus = 1 AND company = %(company)s AND customer IN %(customers)s
+			GROUP BY customer
+			""",
+			{"company": f.company, "customers": tuple(r.customer for r in rows)},
+		)
+	)
+	for r in rows:
+		r.share = flt(r.amount) / total * 100
+		r.outstanding = flt(owed.get(r.customer))
+	return rows
+
+
+def sales_persons(f, total, top=TOP_N):
+	"""Rank the users who raised the invoices (Sales Invoice owner)."""
+	source, where, values, gross, _net = scope(f)
+	rows = frappe.db.sql(
+		f"""
+		SELECT
+			si.owner AS user,
+			SUM(CASE WHEN si.is_return = 0 THEN {gross} ELSE 0 END) AS amount,
+			-SUM(CASE WHEN si.is_return = 1 THEN {gross} ELSE 0 END) AS returns,
+			COUNT(DISTINCT CASE WHEN si.is_return = 0 THEN si.name END) AS invoices,
+			COUNT(DISTINCT CASE WHEN si.is_return = 0 THEN si.customer END) AS customers
+		FROM {source}
+		WHERE {where}
+		GROUP BY si.owner
+		HAVING amount > 0
+		ORDER BY amount DESC
+		LIMIT {int(top)}
+		""",
+		values,
+		as_dict=True,
+	)
+	if not rows:
+		return rows
+
+	total = flt(total) or 1
+	users = {
+		u.name: u
+		for u in frappe.get_all("User", filters={"name": ["in", [r.user for r in rows]]}, fields=["name", "full_name", "email"])
+	}
+	for r in rows:
+		u = users.get(r.user) or {}
+		r.full_name = u.get("full_name") or r.user
+		r.email = u.get("email") or r.user
+		r.share = flt(r.amount) / total * 100
+		r.avg_invoice = flt(r.amount) / r.invoices if r.invoices else 0
+	return rows
 
 
 def cost_of_sales(f):
 	"""Valuation of stock that left on sales documents in the period, net of customer returns.
-	Service / non-stock items carry no cost here, so their margin is counted in full."""
+	Service / non-stock items carry no cost here, so their margin counts in full."""
 	conditions = [
 		"sle.is_cancelled = 0",
 		"sle.company = %(company)s",
@@ -188,9 +313,14 @@ def cost_of_sales(f):
 		"sle.voucher_type IN ('Delivery Note', 'Sales Invoice')",
 	]
 	values = dict(f)
+	joins = ""
 	if f.customer:
+		joins += """
+			LEFT JOIN `tabDelivery Note` dn ON dn.name = sle.voucher_no AND sle.voucher_type = 'Delivery Note'
+			LEFT JOIN `tabSales Invoice` si ON si.name = sle.voucher_no AND sle.voucher_type = 'Sales Invoice'"""
 		conditions.append("COALESCE(dn.customer, si.customer) = %(customer)s")
 	if f.item_group:
+		joins += " INNER JOIN `tabItem` i ON i.name = sle.item_code"
 		conditions.append("i.item_group IN %(item_groups)s")
 		values["item_groups"] = tree_values("Item Group", f.item_group)
 
@@ -198,10 +328,7 @@ def cost_of_sales(f):
 		frappe.db.sql(
 			f"""
 			SELECT SUM(sle.stock_value_difference)
-			FROM `tabStock Ledger Entry` sle
-			INNER JOIN `tabItem` i ON i.name = sle.item_code
-			LEFT JOIN `tabDelivery Note` dn ON dn.name = sle.voucher_no AND sle.voucher_type = 'Delivery Note'
-			LEFT JOIN `tabSales Invoice` si ON si.name = sle.voucher_no AND sle.voucher_type = 'Sales Invoice'
+			FROM `tabStock Ledger Entry` sle {joins}
 			WHERE {" AND ".join(conditions)}
 			""",
 			values,
@@ -209,116 +336,7 @@ def cost_of_sales(f):
 	)
 
 
-def sales_persons(sales, returns, top=TOP_N):
-	"""Rank the users who raised the invoices (Sales Invoice owner) by sales incl. VAT."""
-	total = sum(flt(r.gross_amount) for r in sales) or 1
-	agg = {}
-	for r in sales:
-		a = agg.setdefault(r.owner, {"user": r.owner, "amount": 0, "returns": 0, "invoices": set(), "customers": set()})
-		a["amount"] += flt(r.gross_amount)
-		a["invoices"].add(r.invoice)
-		a["customers"].add(r.customer)
-	for r in returns:
-		if r.owner in agg:
-			agg[r.owner]["returns"] += abs(flt(r.gross_amount))
-
-	top_rows = sorted(agg.values(), key=lambda a: a["amount"], reverse=True)[:top]
-	users = {
-		u.name: u
-		for u in frappe.get_all(
-			"User", filters={"name": ["in", [a["user"] for a in top_rows]]}, fields=["name", "full_name", "email"]
-		)
-	} if top_rows else {}
-
-	return [
-		{
-			"user": a["user"],
-			"full_name": (users.get(a["user"]) or {}).get("full_name") or a["user"],
-			"email": (users.get(a["user"]) or {}).get("email") or a["user"],
-			"amount": a["amount"],
-			"returns": a["returns"],
-			"invoices": len(a["invoices"]),
-			"customers": len(a["customers"]),
-			"avg_invoice": a["amount"] / len(a["invoices"]) if a["invoices"] else 0,
-			"share": a["amount"] / total * 100,
-		}
-		for a in top_rows
-	]
-
-
-def _trend(sales, returns, from_date, to_date, period):
-	series = ("sales", "returns")
-	buckets = empty_buckets(from_date, to_date, period, series)
-	for r in sales:
-		b = buckets.get(bucket(r.posting_date, period)[0])
-		if b:
-			b["sales"] += flt(r.gross_amount)
-	for r in returns:
-		b = buckets.get(bucket(r.posting_date, period)[0])
-		if b:
-			b["returns"] += abs(flt(r.gross_amount))
-	return trend_payload(buckets, series)
-
-
-def _top_customers(company, sales):
-	total = sum(flt(r.gross_amount) for r in sales) or 1
-	agg = {}
-	for r in sales:
-		a = agg.setdefault(
-			r.customer,
-			{"customer": r.customer, "customer_name": r.customer_name, "amount": 0, "invoices": set(), "items": set()},
-		)
-		a["amount"] += flt(r.gross_amount)
-		a["invoices"].add(r.invoice)
-		a["items"].add(r.item_code)
-
-	top = sorted(agg.values(), key=lambda a: a["amount"], reverse=True)[:TOP_N]
-	outstanding = {}
-	if top:
-		outstanding = dict(
-			frappe.db.sql(
-				"""
-				SELECT customer, SUM(outstanding_amount)
-				FROM `tabSales Invoice`
-				WHERE docstatus = 1 AND company = %(company)s AND customer IN %(customers)s
-				GROUP BY customer
-				""",
-				{"company": company, "customers": tuple(a["customer"] for a in top)},
-			)
-		)
-
-	return [
-		{
-			"customer": a["customer"],
-			"customer_name": a["customer_name"] or a["customer"],
-			"amount": a["amount"],
-			"invoices": len(a["invoices"]),
-			"items": len(a["items"]),
-			"share": a["amount"] / total * 100,
-			"outstanding": flt(outstanding.get(a["customer"])),
-		}
-		for a in top
-	]
-
-
-def _ranked_by(sales, field):
-	total = sum(flt(r.gross_amount) for r in sales) or 1
-	agg = {}
-	for r in sales:
-		k = r.get(field) or _("Not Set")
-		a = agg.setdefault(k, {"name": k, "amount": 0, "customers": set(), "invoices": set()})
-		a["amount"] += flt(r.gross_amount)
-		a["customers"].add(r.customer)
-		a["invoices"].add(r.invoice)
-	out = [
-		{"name": a["name"], "amount": a["amount"], "customers": len(a["customers"]),
-		 "invoices": len(a["invoices"]), "share": a["amount"] / total * 100}
-		for a in agg.values()
-	]
-	return sorted(out, key=lambda a: a["amount"], reverse=True)[:TOP_N]
-
-
-def _open_orders(f):
+def open_orders(f, top=TOP_N):
 	"""Items on submitted, open Sales Orders still awaiting delivery (not date bound)."""
 	conditions = [
 		"so.docstatus = 1",
@@ -338,8 +356,8 @@ def _open_orders(f):
 		f"""
 		SELECT
 			soi.item_code,
-			soi.item_name,
-			soi.stock_uom AS uom,
+			MAX(soi.item_name) AS item_name,
+			MAX(soi.stock_uom) AS uom,
 			COUNT(DISTINCT so.name) AS orders,
 			COUNT(DISTINCT so.customer) AS customers,
 			SUM(soi.stock_qty) AS ordered_qty,
@@ -351,15 +369,46 @@ def _open_orders(f):
 		FROM `tabSales Order Item` soi
 		INNER JOIN `tabSales Order` so ON so.name = soi.parent
 		WHERE {" AND ".join(conditions)}
-		GROUP BY soi.item_code, soi.item_name, soi.stock_uom
+		GROUP BY soi.item_code
 		ORDER BY pending_value DESC
-		LIMIT {TOP_N}
+		LIMIT {int(top)}
 		""",
 		values,
 		as_dict=True,
 	)
 
 
-def _register_preview(lines):
-	latest = sorted(lines, key=lambda r: (getdate(r.posting_date), r.invoice), reverse=True)
-	return {"rows": latest[:REGISTER_PREVIEW], "total_rows": len(lines)}
+def register_preview(f, total_lines):
+	"""Latest lines. Picks the latest invoices from the header index first, then reads only their lines."""
+	source, where, values, gross, _net = scope(f, lines=True)
+	if f.item_group:
+		# lines must match the group, so the header shortcut can't be used
+		recent = ""
+	else:
+		names = frappe.db.sql_list(
+			f"""
+			SELECT si.name FROM `tabSales Invoice` si
+			WHERE {scope(f, lines=False)[1]}
+			ORDER BY si.posting_date DESC, si.creation DESC, si.name DESC
+			LIMIT {REGISTER_PREVIEW}
+			""",
+			values,
+		)
+		if not names:
+			return {"rows": [], "total_rows": 0}
+		values["recent"] = tuple(names)
+		recent = "AND si.name IN %(recent)s"
+
+	rows = frappe.db.sql(
+		f"""
+		SELECT si.posting_date, si.name AS invoice, si.customer, si.customer_name, si.is_return,
+			sii.item_code, sii.item_name, sii.qty, sii.uom, {gross} AS gross_amount
+		FROM {source}
+		WHERE {where} {recent}
+		ORDER BY si.posting_date DESC, si.creation DESC, si.name DESC, sii.idx
+		LIMIT {REGISTER_PREVIEW}
+		""",
+		values,
+		as_dict=True,
+	)
+	return {"rows": rows, "total_rows": total_lines}

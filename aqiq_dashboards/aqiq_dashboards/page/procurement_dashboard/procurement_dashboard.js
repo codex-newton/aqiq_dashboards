@@ -2,16 +2,12 @@
 // For license information, please see license.txt
 
 frappe.pages["procurement-dashboard"].on_page_load = function (wrapper) {
-	const page = frappe.ui.make_app_page({
-		parent: wrapper,
-		title: __("Procurement Dashboard"),
-		single_column: true,
-	});
+	const page = frappe.ui.make_app_page({ parent: wrapper, title: __("Procurement Dashboard"), single_column: true });
 	wrapper.dashboard = new ProcurementDashboard(page);
 };
 
 frappe.pages["procurement-dashboard"].on_page_show = function (wrapper) {
-	wrapper.dashboard && wrapper.dashboard.refresh();
+	wrapper.dashboard && wrapper.dashboard.show();
 };
 
 class ProcurementDashboard extends aqiq_dashboards.Dashboard {
@@ -41,16 +37,19 @@ class ProcurementDashboard extends aqiq_dashboards.Dashboard {
 	layout() {
 		return `
 			<div class="aqd-kpis"></div>
-			${this.card("trend", __("Purchases vs Returns"), __("Amounts inclusive of VAT, by received date"), { chart: true })}
 			<div class="aqd-grid aqd-grid-2-1">
-				${this.card("top_items", __("Most Procured Items"), __("Top 10 in the period"), {
-					actions: this.seg("items", [["value", __("By Value")], ["qty", __("By Qty")]]),
-				})}
-				${this.card("groups", __("Spend by Item Group"), __("Share of purchases"), { chart: true })}
+				${this.card("trend", __("Purchases vs Returns"), __("Amounts inclusive of VAT, by received date"), { chart: true, height: 320 })}
+				${this.card("groups", __("Spend by Item Group"), __("Share of purchases"), { chart: true, height: 200 })}
 			</div>
 			<div class="aqd-grid aqd-grid-1-1">
-				${this.card("suppliers", __("Top Suppliers"), __("Highest procured from"))}
-				${this.card("returned", __("Most Returned Items"), __("Debit notes in the period"))}
+				${this.card("top_items", __("Most Procured Items"), __("Top 10 in the period"), {
+					chart: true, actions: this.seg("items", [["value", __("By Value")], ["qty", __("By Qty")]]),
+				})}
+				${this.card("suppliers", __("Top Suppliers"), __("Highest procured from"), { chart: true })}
+			</div>
+			<div class="aqd-grid aqd-grid-1-1">
+				${this.card("concentration", __("Supplier Concentration"), __("How much spend depends on the top suppliers"), { chart: true, height: 200 })}
+				${this.card("returned", __("Most Returned Items"), __("Debit notes in the period"), { chart: true })}
 			</div>
 			${this.card("prices", __("Purchase Price Changes"), __("Average cost per stock unit vs the previous period, ranked by cost impact"), {
 				actions: this.seg("prices", [["up", __("Increases")], ["down", __("Decreases")]]),
@@ -67,68 +66,60 @@ class ProcurementDashboard extends aqiq_dashboards.Dashboard {
 		const k = d.kpis;
 
 		this.kpis([
-			{ label: __("Total Purchases"), value: this.money(k.total), foot: this.delta(k.total, k.total_prev, false) },
+			{ label: __("Total Purchases"), value: this.short(k.total), title: this.money(k.total), foot: this.delta(k.total, k.total_prev, false), tone: "blue", spark: d.trend.purchases },
 			{ label: __("Purchase Invoices"), value: format_number(k.invoices, null, 0), foot: this.delta(k.invoices, k.invoices_prev), tone: "navy" },
-			{ label: __("Avg Invoice Value"), value: this.money(k.avg_invoice), foot: __("{0} suppliers · {1} items", [k.suppliers, k.items]), tone: "navy" },
-			{ label: __("VAT on Purchases"), value: this.money(k.vat), foot: __("Net {0}", [this.money(k.net)]), tone: "blue" },
-			{ label: __("Returns"), value: this.money(k.returns), foot: __("{0} of purchases", [this.pct(k.return_rate)]), tone: "red" },
-			{ label: __("Payable Outstanding"), value: this.money(k.payable), foot: __("{0} unpaid invoices · all dates", [k.payable_count]), tone: "green" },
+			{ label: __("Avg Invoice Value"), value: this.short(k.avg_invoice), title: this.money(k.avg_invoice), foot: __("{0} items bought", [k.items]), tone: "navy" },
+			{ label: __("Suppliers Used"), value: format_number(k.suppliers, null, 0), foot: __("in the period"), tone: "green" },
+			{ label: __("VAT on Purchases"), value: this.short(k.vat), title: this.money(k.vat), foot: __("Net {0}", [this.short(k.net)]), tone: "amber" },
+			{ label: __("Returns"), value: this.short(k.returns), title: this.money(k.returns), foot: __("{0} of purchases", [this.pct(k.return_rate)]), tone: "red", spark: d.trend.returns },
+			{
+				label: __("Payable Outstanding"), value: this.short(k.payable), title: this.money(k.payable),
+				foot: k.payable_overdue ? `<span class="aqd-neg">${this.short(k.payable_overdue)} ${__("overdue")}</span>` : __("Nothing overdue"), tone: "navy",
+			},
+			{ label: __("Unpaid Invoices"), value: format_number(k.payable_count, null, 0), foot: __("all dates"), tone: "blue" },
 		]);
 
-		this.chart("trend", {
-			type: "axis-mixed",
-			colors: this.colors(0, 4),
-			data: {
-				labels: d.trend.labels,
-				datasets: [
-					{ name: __("Purchases"), values: d.trend.purchases, chartType: "bar" },
-					{ name: __("Returns"), values: d.trend.returns, chartType: "line" },
-				],
-			},
-			barOptions: { spaceRatio: 0.45 },
-			lineOptions: { dotSize: 4, regionFill: 0 },
-			axisOptions: { xIsSeries: 1, shortenYAxisNumbers: 1, xAxisMode: "tick" },
-			empty_message: __("No purchases in this period"),
-		});
+		this.combo("trend", d.trend.labels, [
+			{ label: __("Purchases"), data: d.trend.purchases, color: this.c("blue") },
+			{ label: __("Returns"), data: d.trend.returns, type: "line", color: this.c("red") },
+		], { empty_message: __("No purchases in this period") });
 
-		this.chart("groups", {
-			type: "donut",
-			colors: this.colors(),
-			data: { labels: d.item_groups.labels, datasets: [{ values: d.item_groups.values }] },
-		});
-
+		this.donut("groups", d.item_groups.labels, d.item_groups.values, { center_label: __("Spend") });
 		this.render_top_items();
+
+		this.hbar("suppliers", d.top_suppliers, {
+			label: (r) => r.supplier_name || r.supplier, value: (r) => r.amount, color: this.c("navy"),
+			format: (v) => this.short(v), click: (r) => this.go_to("Supplier", r.supplier),
+			sub: (r) => `${this.pct(r.share)} of spend · ${r.invoices} invoices · ${r.items} items`,
+		});
+
+		const top5 = d.top_suppliers.slice(0, 5);
+		const rest = Math.max(0, flt(k.total) - top5.reduce((a, r) => a + flt(r.amount), 0));
+		this.donut("concentration",
+			[...top5.map((r) => r.supplier_name || r.supplier), ...(rest > 0 ? [__("All others")] : [])],
+			[...top5.map((r) => flt(r.amount)), ...(rest > 0 ? [rest] : [])],
+			{ center_label: __("Spend") });
+
+		this.hbar("returned", d.top_returned, {
+			label: (r) => r.item_name || r.item_code, value: (r) => r.amount, color: this.c("red"),
+			format: (v) => this.short(v), click: (r) => this.go_to("Item", r.item_code),
+			sub: (r) => `${this.qty(r.qty)} ${r.uom || ""} · ${r.docs} debit notes`,
+			empty_message: __("No returns in this period"),
+		});
+
 		this.render_prices();
 
-		this.ranked("suppliers", d.top_suppliers, {
-			label: (r) => this.link("Supplier", r.supplier, r.supplier_name),
-			value: (r) => this.money(r.amount),
-			sub: (r) => `${this.pct(r.share)} ${__("of spend")} · ${__("{0} invoices", [r.invoices])} · ${__("{0} items", [r.items])}`,
-			bar: (r) => r.amount,
-			tone: "navy",
-		});
-
-		this.ranked("returned", d.top_returned, {
-			label: (r) => this.item_label(r),
-			value: (r) => `<span class="aqd-neg">${this.money(r.amount)}</span>`,
-			sub: (r) => `${this.qty(r.qty)} ${this.esc(r.uom)} · ${__("{0} debit notes", [r.docs])}`,
-			bar: (r) => r.amount,
-			tone: "red",
-		});
-
 		const today = frappe.datetime.get_today();
+		const max_pending = Math.max(0, ...d.open_orders.map((r) => flt(r.pending_value)));
 		this.table("open_orders", [
 			{ label: __("Item"), html: (r) => `${this.item_label(r)}<div class="aqd-small">${this.esc(r.item_code)}</div>` },
 			{ label: __("Orders"), num: true, html: (r) => r.orders },
-			{ label: __("Ordered"), num: true, html: (r) => `${this.qty(r.ordered_qty)} <span class="aqd-small">${this.esc(r.uom)}</span>` },
 			{
-				label: __("Received"), num: true, html: (r) => {
-					const p = r.ordered_qty ? (r.received_qty / r.ordered_qty) * 100 : 0;
-					return `${this.qty(r.received_qty)}<div class="aqd-bar aqd-bar-sm green"><span style="width:${p}%"></span></div>`;
-				},
+				label: __("Received"), num: true, html: (r) =>
+					`${this.qty(r.received_qty)} / ${this.qty(r.ordered_qty)} <span class="aqd-small">${this.esc(r.uom)}</span>${this.bar(r.received_qty, r.ordered_qty, "green")}`,
 			},
 			{ label: __("Pending"), num: true, html: (r) => `<b>${this.qty(r.pending_qty)}</b>` },
-			{ label: __("Pending Value"), num: true, html: (r) => this.money(r.pending_value) },
+			{ label: __("Pending Value"), num: true, html: (r) => `${this.money(r.pending_value)}${this.bar(r.pending_value, max_pending)}` },
 			{
 				label: __("Next Due"), html: (r) => `${this.date(r.next_due)}${r.next_due && r.next_due < today
 					? `<span class="aqd-pill red">${__("{0} overdue", [r.overdue_lines])}</span>` : ""}`,
@@ -137,9 +128,7 @@ class ProcurementDashboard extends aqiq_dashboards.Dashboard {
 
 		const reg = d.register;
 		this.$root.find('[data-sub="register"]').text(reg.total_rows > reg.rows.length
-			? __("Latest {0} of {1} lines", [reg.rows.length, reg.total_rows])
-			: __("{0} lines", [reg.total_rows]));
-
+			? __("Latest {0} of {1} lines", [reg.rows.length, reg.total_rows]) : __("{0} lines", [reg.total_rows]));
 		this.table("register", [
 			{ label: __("Received"), html: (r) => this.date(r.received_date) },
 			{
@@ -154,9 +143,24 @@ class ProcurementDashboard extends aqiq_dashboards.Dashboard {
 		], reg.rows, { row_class: (r) => (r.is_return ? "is-return" : ""), empty_message: __("No purchase invoices in this period") });
 	}
 
+	render_top_items() {
+		if (!this.data) return;
+		const by_qty = this.item_mode === "qty";
+		this.hbar("top_items", by_qty ? this.data.top_items_qty : this.data.top_items_value, {
+			label: (r) => r.item_name || r.item_code,
+			value: (r) => (by_qty ? r.qty : r.amount),
+			format: by_qty ? (v) => this.qty(v) : (v) => this.short(v),
+			color: this.c("blue"),
+			click: (r) => this.go_to("Item", r.item_code),
+			sub: (r) => (by_qty ? this.money(r.amount) : `${this.qty(r.qty)} ${r.uom || ""}`) + ` · ${r.docs} invoices`,
+		});
+	}
+
 	render_prices() {
 		if (!this.data) return;
 		const up = this.price_mode === "up";
+		const rows = up ? this.data.price_changes.up : this.data.price_changes.down;
+		const max_impact = Math.max(0, ...rows.map((r) => Math.abs(flt(r.impact))));
 		this.table("prices", [
 			{ label: __("Item"), html: (r) => `${this.item_label(r)}<div class="aqd-small">${this.esc(r.item_code)}</div>` },
 			{ label: __("Previous Avg"), num: true, html: (r) => `${format_currency(r.prev_rate, this.data.currency)} <span class="aqd-small">/ ${this.esc(r.uom)}</span>` },
@@ -168,33 +172,18 @@ class ProcurementDashboard extends aqiq_dashboards.Dashboard {
 			{ label: __("Qty Bought"), num: true, html: (r) => this.qty(r.qty) },
 			{
 				label: __("Cost Impact"), num: true, html: (r) =>
-					`<span class="${r.impact > 0 ? "aqd-neg" : "aqd-pos"}">${r.impact > 0 ? "+" : "−"}${this.money(Math.abs(r.impact))}</span>`,
+					`<span class="${r.impact > 0 ? "aqd-neg" : "aqd-pos"}">${r.impact > 0 ? "+" : "−"}${this.money(Math.abs(r.impact))}</span>${this.bar(r.impact, max_impact, r.impact > 0 ? "red" : "green")}`,
 			},
-		], up ? this.data.price_changes.up : this.data.price_changes.down, {
+		], rows, {
 			empty_message: up ? __("No price increases on items bought in both periods") : __("No price decreases on items bought in both periods"),
-		});
-	}
-
-	render_top_items() {
-		if (!this.data) return;
-		const by_qty = this.item_mode === "qty";
-		this.ranked("top_items", by_qty ? this.data.top_items_qty : this.data.top_items_value, {
-			label: (r) => this.item_label(r),
-			value: (r) => (by_qty ? `${this.qty(r.qty)} ${this.esc(r.uom)}` : this.money(r.amount)),
-			sub: (r) => `${this.esc(r.item_code)} · ${__("{0} invoices", [r.docs])} · ${by_qty
-				? this.money(r.amount) : `${this.qty(r.qty)} ${this.esc(r.uom)}`}`,
-			bar: (r) => (by_qty ? r.qty : r.amount),
 		});
 	}
 
 	open_register() {
 		const f = this.get_filters();
 		frappe.route_options = {
-			company: f.company,
-			from_date: f.from_date,
-			to_date: f.to_date,
-			supplier: f.supplier || undefined,
-			item_group: f.item_group || undefined,
+			company: f.company, from_date: f.from_date, to_date: f.to_date,
+			supplier: f.supplier || undefined, item_group: f.item_group || undefined,
 		};
 		frappe.set_route("query-report", "Procurement Register");
 	}

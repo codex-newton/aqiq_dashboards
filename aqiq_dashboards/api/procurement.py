@@ -2,91 +2,243 @@
 # For license information, please see license.txt
 #
 # Data source for the Procurement Dashboard page.
-# Line-level figures come from the Procurement Register report so the
-# dashboard and the register always agree (same received date, same VAT
-# apportioning, same return handling).
+#
+# Aggregated in SQL on Purchase Invoice lines, using the same rules as the
+# Procurement Register so the two agree:
+#   received date = linked Purchase Receipt posting date, else invoice date
+#   amount incl. VAT = line net amount grossed up by the invoice's added taxes
+#   (Total / Valuation and Total) over its net total; deductions such as
+#   withholding are excluded.
 
 import frappe
-from frappe import _
-from frappe.utils import flt, getdate, nowdate
+from frappe.utils import flt, nowdate
 
 from aqiq_dashboards.api.utils import (
 	TOP_N,
+	cached,
 	check_access,
 	company_currency,
-	empty_buckets,
-	bucket,
+	fold_trend,
 	parse_range,
 	previous_range,
-	rank_items,
+	rollup_items,
 	split_other,
-	trend_payload,
 	tree_values,
 )
-from aqiq_dashboards.aqiq_dashboards.report.procurement_register.procurement_register import (
-	get_data as get_register_lines,
-)
 
-REGISTER_PREVIEW = 50
+GROSS = "pii.base_net_amount * (1 + IFNULL(pi.base_taxes_and_charges_added / NULLIF(pi.base_net_total, 0), 0))"
+RECEIVED = "COALESCE(pr.posting_date, pi.posting_date)"
+SOURCE = """`tabPurchase Invoice Item` pii
+	INNER JOIN `tabPurchase Invoice` pi ON pi.name = pii.parent
+	LEFT JOIN `tabPurchase Receipt` pr ON pr.name = pii.purchase_receipt AND pr.docstatus = 1"""
+REGISTER_PREVIEW = 15
 
 
 @frappe.whitelist()
-def get_dashboard_data(company, from_date, to_date, period="Monthly", supplier=None, item_group=None, **kwargs):
+def get_dashboard_data(company, from_date, to_date, period="Monthly", supplier=None, item_group=None, refresh=0, **kwargs):
 	check_access("Purchase Invoice")
 	from_date, to_date, period = parse_range(from_date, to_date, period)
+	f = frappe._dict(company=company, from_date=from_date, to_date=to_date, supplier=supplier, item_group=item_group)
+	return cached("procurement", dict(f, period=period), lambda: build(f, period), refresh)
 
-	lines = _lines(company, from_date, to_date, supplier, item_group)
-	purchases = [r for r in lines if not r.is_return]
-	returns = [r for r in lines if r.is_return]
 
-	prev_from, prev_to = previous_range(from_date, to_date)
-	prev_purchases = [r for r in _lines(company, prev_from, prev_to, supplier, item_group) if not r.is_return]
-
-	top_value, top_qty = rank_items(purchases, doc_field="purchase_invoice")
-	top_returned, _unused = rank_items(returns, doc_field="purchase_invoice", absolute=True)
+def build(f, period):
+	prev_from, prev_to = previous_range(f.from_date, f.to_date)
+	prev = frappe._dict(f, from_date=prev_from, to_date=prev_to)
+	items = item_rollup(f)
+	k = kpis(f, prev)
 
 	return {
-		"currency": company_currency(company),
-		"kpis": _kpis(company, purchases, returns, prev_purchases, supplier),
-		"trend": _trend(purchases, returns, from_date, to_date, period),
-		"top_items_value": top_value,
-		"top_items_qty": top_qty,
-		"top_returned": top_returned,
-		"top_suppliers": _top_suppliers(purchases),
-		"item_groups": split_other(_sum_by(purchases, "item_group").items()),
-		"open_orders": _open_orders(company, supplier, item_group),
-		"price_changes": price_changes(purchases, prev_purchases),
-		"register": _register_preview(lines),
+		"currency": company_currency(f.company),
+		"kpis": k,
+		"trend": fold_trend(by_date(f), "received_date", {"purchases": "purchases", "returns": "returns"},
+			f.from_date, f.to_date, period),
+		"top_items_value": items["top_value"],
+		"top_items_qty": items["top_qty"],
+		"top_returned": items["returned"],
+		"top_suppliers": top_suppliers(f, k["total"]),
+		"item_groups": split_other(items["groups"]),
+		"open_orders": open_orders(f),
+		"price_changes": price_changes(f, prev),
+		"register": register_preview(f, items["lines"]),
 	}
 
 
-def price_changes(purchases, prev_purchases, top=TOP_N):
-	"""Average purchase rate per stock unit (excl. VAT) now vs the previous period, for items bought in both."""
+def where(f):
+	values = dict(f)
+	cond = [
+		"pi.docstatus = 1",
+		"pi.company = %(company)s",
+		f"{RECEIVED} BETWEEN %(from_date)s AND %(to_date)s",
+	]
+	if f.supplier:
+		cond.append("pi.supplier = %(supplier)s")
+	if f.item_group:
+		cond.append("pii.item_group IN %(item_groups)s")
+		values["item_groups"] = tree_values("Item Group", f.item_group)
+	return " AND ".join(cond), values
 
-	def avg_rates(rows):
-		agg = {}
-		for r in rows:
-			a = agg.setdefault(r.item_code, {"item_name": r.item_name, "uom": r.stock_uom, "qty": 0, "net": 0})
-			a["qty"] += flt(r.stock_qty)
-			a["net"] += flt(r.net_amount)
-		return {k: a for k, a in agg.items() if a["qty"] > 0}
 
-	now, before = avg_rates(purchases), avg_rates(prev_purchases)
+def totals(f):
+	w, values = where(f)
+	return frappe.db.sql(
+		f"""
+		SELECT
+			SUM(CASE WHEN pi.is_return = 0 THEN {GROSS} ELSE 0 END) AS purchases,
+			-SUM(CASE WHEN pi.is_return = 1 THEN {GROSS} ELSE 0 END) AS returns,
+			SUM(CASE WHEN pi.is_return = 0 THEN pii.base_net_amount ELSE 0 END) AS net,
+			SUM(pii.base_net_amount) AS net_after_returns,
+			COUNT(DISTINCT CASE WHEN pi.is_return = 0 THEN pi.name END) AS invoices,
+			COUNT(DISTINCT CASE WHEN pi.is_return = 0 THEN pi.supplier END) AS suppliers,
+			COUNT(DISTINCT CASE WHEN pi.is_return = 0 THEN pii.item_code END) AS items
+		FROM {SOURCE}
+		WHERE {w}
+		""",
+		values,
+		as_dict=True,
+	)[0]
+
+
+def kpis(f, prev):
+	now, before = totals(f), totals(prev)
+	total, invoices = flt(now.purchases), now.invoices or 0
+
+	# net of debit notes, matching the Accounting dashboard
+	payable = frappe.db.sql(
+		f"""
+		SELECT SUM(outstanding_amount) AS amount,
+			SUM(CASE WHEN outstanding_amount > 0 THEN 1 ELSE 0 END) AS count,
+			SUM(CASE WHEN outstanding_amount > 0 AND due_date < %(today)s THEN outstanding_amount ELSE 0 END) AS overdue
+		FROM `tabPurchase Invoice`
+		WHERE docstatus = 1 AND company = %(company)s AND outstanding_amount != 0
+			{"AND supplier = %(supplier)s" if f.supplier else ""}
+		""",
+		{"company": f.company, "supplier": f.supplier, "today": nowdate()},
+		as_dict=True,
+	)[0]
+
+	return {
+		"total": total,
+		"total_prev": flt(before.purchases),
+		"net": flt(now.net),
+		"net_after_returns": flt(now.net_after_returns),
+		"vat": total - flt(now.net),
+		"invoices": invoices,
+		"invoices_prev": before.invoices or 0,
+		"suppliers": now.suppliers or 0,
+		"items": now.items or 0,
+		"avg_invoice": total / invoices if invoices else 0,
+		"returns": flt(now.returns),
+		"return_rate": (flt(now.returns) / total * 100) if total else 0,
+		"payable": flt(payable.amount),
+		"payable_overdue": flt(payable.overdue),
+		"payable_count": payable.count or 0,
+	}
+
+
+def by_date(f):
+	w, values = where(f)
+	return frappe.db.sql(
+		f"""
+		SELECT
+			{RECEIVED} AS received_date,
+			SUM(CASE WHEN pi.is_return = 0 THEN {GROSS} ELSE 0 END) AS purchases,
+			-SUM(CASE WHEN pi.is_return = 1 THEN {GROSS} ELSE 0 END) AS returns,
+			SUM(pii.base_net_amount) AS net
+		FROM {SOURCE}
+		WHERE {w}
+		GROUP BY received_date
+		""",
+		values,
+		as_dict=True,
+	)
+
+
+def item_rollup(f, top=TOP_N):
+	"""One grouped scan of invoice lines for every item-level figure."""
+	w, values = where(f)
+	rows = frappe.db.sql(
+		f"""
+		SELECT
+			pii.item_code,
+			pii.item_group,
+			pi.is_return,
+			MAX(pii.item_name) AS item_name,
+			MAX(pii.stock_uom) AS uom,
+			SUM(pii.stock_qty) AS qty,
+			SUM({GROSS}) AS amount,
+			COUNT(DISTINCT pi.name) AS docs,
+			COUNT(*) AS line_count
+		FROM {SOURCE}
+		WHERE {w}
+		GROUP BY pii.item_code, pii.item_group, pi.is_return
+		""",
+		values,
+		as_dict=True,
+	)
+	return rollup_items(rows, top)
+
+
+def top_suppliers(f, total, top=TOP_N):
+	w, values = where(f)
+	rows = frappe.db.sql(
+		f"""
+		SELECT
+			pi.supplier,
+			MAX(pi.supplier_name) AS supplier_name,
+			SUM({GROSS}) AS amount,
+			COUNT(DISTINCT pi.name) AS invoices,
+			COUNT(DISTINCT pii.item_code) AS items
+		FROM {SOURCE}
+		WHERE {w} AND pi.is_return = 0
+		GROUP BY pi.supplier
+		ORDER BY amount DESC
+		LIMIT {int(top)}
+		""",
+		values,
+		as_dict=True,
+	)
+	total = flt(total) or 1
+	for r in rows:
+		r.share = flt(r.amount) / total * 100
+	return rows
+
+
+def price_changes(f, prev, top=TOP_N):
+	"""Average net cost per stock unit now vs the previous period, for items bought in both."""
+
+	def rates(scope):
+		w, values = where(scope)
+		return {
+			r.item_code: r
+			for r in frappe.db.sql(
+				f"""
+				SELECT pii.item_code, MAX(pii.item_name) AS item_name, MAX(pii.stock_uom) AS uom,
+					SUM(pii.stock_qty) AS qty, SUM(pii.base_net_amount) AS net
+				FROM {SOURCE}
+				WHERE {w} AND pi.is_return = 0
+				GROUP BY pii.item_code
+				HAVING SUM(pii.stock_qty) > 0
+				""",
+				values,
+				as_dict=True,
+			)
+		}
+
+	now, before = rates(f), rates(prev)
 	out = []
 	for code, a in now.items():
 		b = before.get(code)
-		if not b:
+		if not b or not flt(b.net):
 			continue
-		rate, prev_rate = a["net"] / a["qty"], b["net"] / b["qty"]
-		if not prev_rate:
-			continue
+		rate, prev_rate = flt(a.net) / flt(a.qty), flt(b.net) / flt(b.qty)
 		change = (rate - prev_rate) / prev_rate * 100
 		if abs(change) < 0.05:
 			continue
 		out.append({
-			"item_code": code, "item_name": a["item_name"], "uom": a["uom"],
+			"item_code": code, "item_name": a.item_name, "uom": a.uom,
 			"rate": rate, "prev_rate": prev_rate, "change": change,
-			"qty": a["qty"], "impact": (rate - prev_rate) * a["qty"],
+			"qty": flt(a.qty), "impact": (rate - prev_rate) * flt(a.qty),
 		})
 
 	up = sorted([o for o in out if o["change"] > 0], key=lambda o: o["impact"], reverse=True)[:top]
@@ -94,102 +246,7 @@ def price_changes(purchases, prev_purchases, top=TOP_N):
 	return {"up": up, "down": down}
 
 
-def _lines(company, from_date, to_date, supplier, item_group):
-	return get_register_lines(
-		frappe._dict(
-			company=company,
-			from_date=from_date,
-			to_date=to_date,
-			supplier=supplier,
-			item_group=item_group,
-			include_returns=1,
-		)
-	)
-
-
-def _sum_by(rows, field):
-	out = {}
-	for r in rows:
-		k = r.get(field) or _("Uncategorised")
-		out[k] = out.get(k, 0) + flt(r.gross_amount)
-	return out
-
-
-def _kpis(company, purchases, returns, prev_purchases, supplier):
-	total = sum(flt(r.gross_amount) for r in purchases)
-	returned = abs(sum(flt(r.gross_amount) for r in returns))
-	invoices = len({r.purchase_invoice for r in purchases})
-
-	payable = frappe.db.sql(
-		f"""
-		SELECT SUM(outstanding_amount) AS amount, COUNT(name) AS count
-		FROM `tabPurchase Invoice`
-		WHERE docstatus = 1 AND company = %(company)s AND outstanding_amount > 0
-			{"AND supplier = %(supplier)s" if supplier else ""}
-		""",
-		{"company": company, "supplier": supplier},
-		as_dict=True,
-	)[0]
-
-	return {
-		"total": total,
-		"total_prev": sum(flt(r.gross_amount) for r in prev_purchases),
-		"net": sum(flt(r.net_amount) for r in purchases),
-		"vat": sum(flt(r.vat_amount) for r in purchases),
-		"invoices": invoices,
-		"invoices_prev": len({r.purchase_invoice for r in prev_purchases}),
-		"suppliers": len({r.supplier for r in purchases}),
-		"items": len({r.item_code for r in purchases}),
-		"avg_invoice": total / invoices if invoices else 0,
-		"returns": returned,
-		"return_rate": (returned / total * 100) if total else 0,
-		"payable": flt(payable.amount),
-		"payable_count": payable.count or 0,
-	}
-
-
-def _trend(purchases, returns, from_date, to_date, period):
-	series = ("purchases", "returns")
-	buckets = empty_buckets(from_date, to_date, period, series)
-	for r in purchases:
-		b = buckets.get(bucket(r.received_date, period)[0])
-		if b:
-			b["purchases"] += flt(r.gross_amount)
-	for r in returns:
-		b = buckets.get(bucket(r.received_date, period)[0])
-		if b:
-			b["returns"] += abs(flt(r.gross_amount))
-	return trend_payload(buckets, series)
-
-
-def _top_suppliers(purchases):
-	total = sum(flt(r.gross_amount) for r in purchases) or 1
-	agg = {}
-	for r in purchases:
-		a = agg.setdefault(r.supplier, {"supplier": r.supplier, "amount": 0, "invoices": set(), "items": set()})
-		a["amount"] += flt(r.gross_amount)
-		a["invoices"].add(r.purchase_invoice)
-		a["items"].add(r.item_code)
-
-	names = dict(
-		frappe.get_all("Supplier", filters={"name": ["in", list(agg)]}, fields=["name", "supplier_name"], as_list=True)
-	) if agg else {}
-
-	out = [
-		{
-			"supplier": a["supplier"],
-			"supplier_name": names.get(a["supplier"]) or a["supplier"],
-			"amount": a["amount"],
-			"invoices": len(a["invoices"]),
-			"items": len(a["items"]),
-			"share": a["amount"] / total * 100,
-		}
-		for a in agg.values()
-	]
-	return sorted(out, key=lambda a: a["amount"], reverse=True)[:TOP_N]
-
-
-def _open_orders(company, supplier=None, item_group=None):
+def open_orders(f, top=TOP_N):
 	"""Items still awaiting receipt on submitted, open Purchase Orders (not date bound)."""
 	conditions = [
 		"po.docstatus = 1",
@@ -197,20 +254,20 @@ def _open_orders(company, supplier=None, item_group=None):
 		"po.status NOT IN ('Closed', 'Completed', 'On Hold')",
 		"poi.qty > poi.received_qty",
 	]
-	values = {"company": company, "today": nowdate()}
-	if supplier:
+	values = {"company": f.company, "today": nowdate()}
+	if f.supplier:
 		conditions.append("po.supplier = %(supplier)s")
-		values["supplier"] = supplier
-	if item_group:
+		values["supplier"] = f.supplier
+	if f.item_group:
 		conditions.append("poi.item_group IN %(item_groups)s")
-		values["item_groups"] = tree_values("Item Group", item_group)
+		values["item_groups"] = tree_values("Item Group", f.item_group)
 
 	return frappe.db.sql(
 		f"""
 		SELECT
 			poi.item_code,
-			poi.item_name,
-			poi.stock_uom AS uom,
+			MAX(poi.item_name) AS item_name,
+			MAX(poi.stock_uom) AS uom,
 			COUNT(DISTINCT po.name) AS orders,
 			SUM(poi.stock_qty) AS ordered_qty,
 			SUM(poi.received_qty * poi.conversion_factor) AS received_qty,
@@ -221,15 +278,27 @@ def _open_orders(company, supplier=None, item_group=None):
 		FROM `tabPurchase Order Item` poi
 		INNER JOIN `tabPurchase Order` po ON po.name = poi.parent
 		WHERE {" AND ".join(conditions)}
-		GROUP BY poi.item_code, poi.item_name, poi.stock_uom
+		GROUP BY poi.item_code
 		ORDER BY pending_value DESC
-		LIMIT {TOP_N}
+		LIMIT {int(top)}
 		""",
 		values,
 		as_dict=True,
 	)
 
 
-def _register_preview(lines):
-	latest = sorted(lines, key=lambda r: (getdate(r.received_date), r.purchase_invoice), reverse=True)
-	return {"rows": latest[:REGISTER_PREVIEW], "total_rows": len(lines)}
+def register_preview(f, total_lines):
+	w, values = where(f)
+	rows = frappe.db.sql(
+		f"""
+		SELECT {RECEIVED} AS received_date, pi.name AS purchase_invoice, pi.supplier, pi.is_return,
+			pii.item_code, pii.item_name, pii.qty, pii.uom, {GROSS} AS gross_amount
+		FROM {SOURCE}
+		WHERE {w}
+		ORDER BY received_date DESC, pi.name DESC, pii.idx
+		LIMIT {REGISTER_PREVIEW}
+		""",
+		values,
+		as_dict=True,
+	)
+	return {"rows": rows, "total_rows": total_lines}

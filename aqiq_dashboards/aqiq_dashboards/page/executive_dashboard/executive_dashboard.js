@@ -2,16 +2,12 @@
 // For license information, please see license.txt
 
 frappe.pages["executive-dashboard"].on_page_load = function (wrapper) {
-	const page = frappe.ui.make_app_page({
-		parent: wrapper,
-		title: __("Executive Dashboard"),
-		single_column: true,
-	});
+	const page = frappe.ui.make_app_page({ parent: wrapper, title: __("Executive Dashboard"), single_column: true });
 	wrapper.dashboard = new ExecutiveDashboard(page);
 };
 
 frappe.pages["executive-dashboard"].on_page_show = function (wrapper) {
-	wrapper.dashboard && wrapper.dashboard.refresh();
+	wrapper.dashboard && wrapper.dashboard.show();
 };
 
 const EXEC_MODULES = [
@@ -23,10 +19,7 @@ const EXEC_MODULES = [
 
 class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 	constructor(page) {
-		super(page, {
-			title: __("Executive Overview"),
-			method: "aqiq_dashboards.api.executive.get_dashboard_data",
-		});
+		super(page, { title: __("Executive Overview"), method: "aqiq_dashboards.api.executive.get_dashboard_data" });
 		this.$root.on("click", "[data-route]", (e) => {
 			e.preventDefault();
 			this.go($(e.currentTarget).attr("data-route"));
@@ -38,27 +31,27 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 			<div class="aqd-hero" data-section="hero"></div>
 			<div class="aqd-kpis"></div>
 			<div class="aqd-grid aqd-grid-2-1">
-				${this.card("pulse", __("Business Pulse"), __("Net sales and purchases (excl. VAT) with net profit"), { chart: true })}
+				${this.card("pulse", __("Business Pulse"), __("Sales and purchases (incl. VAT) with net profit"), { chart: true, height: 330 })}
 				${this.card("attention", `${__("Needs Attention")}<span class="aqd-count" data-count="attention" hidden></span>`, __("What to look at first"))}
 			</div>
 			${this.card("ratios", __("Health Indicators"), __("Cash cycle, margins and stock cover for the period"))}
 			<div class="aqd-grid aqd-grid-1-1-1">
-				${this.card("customers", __("Top Customers"), __("By sales this period"))}
+				${this.card("customers", __("Top Customers"), __("Sales this period"), { chart: true })}
 				${this.card("team", __("Sales Leaders"), __("By invoices raised"))}
-				${this.card("sold", __("Best-Selling Items"), __("By sales value"))}
+				${this.card("sold", __("Best-Selling Items"), __("Sales value"), { chart: true })}
 			</div>
 			<div class="aqd-grid aqd-grid-1-1-1">
-				${this.card("suppliers", __("Top Suppliers"), __("By purchases this period"))}
-				${this.card("bought", __("Most Procured Items"), __("By purchase value"))}
-				${this.card("branches", __("Stock by Warehouse"), __("Current value held"))}
+				${this.card("suppliers", __("Top Suppliers"), __("Purchases this period"), { chart: true })}
+				${this.card("bought", __("Most Procured Items"), __("Purchase value"), { chart: true })}
+				${this.card("branches", __("Stock by Warehouse"), __("Value held now"), { chart: true, height: 220 })}
 			</div>
 			<div class="aqd-grid aqd-grid-1-1">
 				${this.card("ar_aging", __("Receivables Ageing"), __("What customers owe, by due date"))}
 				${this.card("ap_aging", __("Payables Ageing"), __("What we owe suppliers, by due date"))}
 			</div>
 			<div class="aqd-grid aqd-grid-1-1">
-				${this.card("debtors", __("Largest Debtors"), __("Outstanding as at the To date"))}
-				${this.card("cash", __("Cash Flow"), __("Collections vs payments"), { chart: true })}
+				${this.card("debtors", __("Largest Debtors"), __("Outstanding as at the To date"), { chart: true })}
+				${this.card("cash", __("Cash Flow"), __("Collections vs payments"), { chart: true, height: 260 })}
 			</div>
 			<div class="aqd-links">${EXEC_MODULES.map(([route, title, desc]) => `
 				<a class="aqd-link-card" href="/app/${route}" data-route="${route}">
@@ -77,159 +70,131 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 
 		this.kpis([
 			{
-				label: __("Gross Profit"), value: `<span class="${k.gross_profit < 0 ? "aqd-neg" : ""}">${this.money(k.gross_profit)}</span>`,
-				foot: __("{0} gross margin", [this.pct(k.gross_margin)]), tone: "green",
+				label: __("Gross Profit"), value: this.short(k.gross_profit), title: this.money(k.gross_profit),
+				foot: __("{0} gross margin", [this.pct(k.gross_margin)]), tone: k.gross_profit < 0 ? "red" : "green",
 			},
-			{ label: __("Expenses"), value: this.money(k.expense), foot: this.delta(k.expense, k.expense_prev, false), tone: "navy" },
-			{ label: __("Purchases"), value: this.money(k.purchases), foot: this.delta(k.purchases, k.purchases_prev, false), tone: "blue" },
-			{ label: __("Stock Value"), value: this.money(k.stock_value), foot: __("{0} items in stock", [k.skus]), tone: "navy" },
+			{ label: __("Expenses"), value: this.short(k.expense), title: this.money(k.expense), foot: this.delta(k.expense, k.expense_prev, false), tone: "navy" },
 			{
-				label: __("Payables"), value: this.money(k.payable),
-				foot: k.payable_overdue ? `<span class="aqd-neg">${this.money(k.payable_overdue)} ${__("overdue")}</span>` : __("Nothing overdue"),
-				tone: "amber",
+				label: __("Purchases"), value: this.short(k.purchases), title: this.money(k.purchases),
+				foot: this.delta(k.purchases, k.purchases_prev, false), tone: "blue", spark: d.pulse.purchases,
 			},
-			{ label: __("Collections"), value: this.money(k.collected), foot: this.delta(k.collected, k.collected_prev), tone: "green" },
+			{
+				label: __("Collections"), value: this.short(k.collected), title: this.money(k.collected),
+				foot: this.delta(k.collected, k.collected_prev), tone: "green", spark: d.cash_trend.received,
+			},
+			{ label: __("Stock Value"), value: this.short(k.stock_value), title: this.money(k.stock_value), foot: __("{0} items in stock", [k.skus]), tone: "navy" },
+			{
+				label: __("Payables"), value: this.short(k.payable), title: this.money(k.payable),
+				foot: k.payable_overdue ? `<span class="aqd-neg">${this.short(k.payable_overdue)} ${__("overdue")}</span>` : __("Nothing overdue"), tone: "amber",
+			},
+			{ label: __("Sales Invoices"), value: format_number(k.invoices, null, 0), foot: __("{0} customers billed", [k.customers]), tone: "blue" },
+			{
+				label: __("Stock Alerts"), value: format_number(k.below_reorder, null, 0),
+				foot: k.out_of_stock ? `<span class="aqd-neg">${__("{0} out of stock", [k.out_of_stock])}</span>` : __("below reorder level"),
+				tone: k.out_of_stock ? "red" : "green",
+			},
 		]);
 
-		this.chart("pulse", {
-			type: "axis-mixed",
-			height: 360,
-			colors: this.colors(0, 1, 2),
-			data: {
-				labels: d.pulse.labels,
-				datasets: [
-					{ name: __("Net Sales"), values: d.pulse.sales, chartType: "bar" },
-					{ name: __("Purchases"), values: d.pulse.purchases, chartType: "bar" },
-					{ name: __("Net Profit"), values: d.pulse.profit, chartType: "line" },
-				],
-			},
-			barOptions: { spaceRatio: 0.35 },
-			lineOptions: { dotSize: 4, regionFill: 0 },
-			axisOptions: { xIsSeries: 1, shortenYAxisNumbers: 1, xAxisMode: "tick" },
-			empty_message: __("No activity in this period"),
-		});
+		this.combo("pulse", d.pulse.labels, [
+			{ label: __("Sales"), data: d.pulse.sales, color: this.c("blue") },
+			{ label: __("Purchases"), data: d.pulse.purchases, color: this.c("navy") },
+			{ label: __("Net Profit"), data: d.pulse.profit, type: "line", color: this.c("green") },
+		], { empty_message: __("No activity in this period") });
 
 		this.render_attention();
 
-		const days = (v) => (v == null ? "—" : `${format_number(v, null, 0)} ${__("days")}`);
-		this.metrics("ratios", this.ratio_tiles(d.ratios, [
+		const days = (v) => (v == null ? "—" : `${format_number(v, null, 0)}d`);
+		this.gauges("ratios", this.ratio_tiles(d.ratios, [
 			{
-				label: __("Gross Margin"), value: this.pct(k.gross_margin), hint: __("Gross profit ÷ net sales"),
+				label: __("Gross Margin"), value: k.gross_margin, max: 60, text: this.pct(k.gross_margin), hint: __("Gross profit ÷ net sales"),
 				state: k.gross_margin >= 25 ? "good" : k.gross_margin >= 10 ? "warn" : "bad",
 			},
 			{
-				label: __("Net Margin"), value: this.pct(k.net_margin), hint: __("Net profit ÷ income"),
+				label: __("Net Margin"), value: Math.max(k.net_margin, 0), max: 40, text: this.pct(k.net_margin), hint: __("Net profit ÷ income"),
 				state: k.net_margin >= 10 ? "good" : k.net_margin >= 0 ? "warn" : "bad",
 			},
 			{
-				label: __("Days of Stock Cover"), value: days(k.days_cover), hint: __("Stock value ÷ average daily issues"),
+				label: __("Days of Stock Cover"), value: k.days_cover, max: 240, text: days(k.days_cover), hint: __("Stock ÷ daily issues"),
 				state: k.days_cover == null ? "" : k.days_cover <= 90 ? "good" : k.days_cover <= 180 ? "warn" : "bad",
 			},
 			{
-				label: __("Sales Return Rate"), value: this.pct(k.sales_return_rate), hint: __("Credit notes ÷ sales"),
+				label: __("Sales Return Rate"), value: k.sales_return_rate, max: 10, text: this.pct(k.sales_return_rate), hint: __("Credit notes ÷ sales"),
 				state: k.sales_return_rate <= 2 ? "good" : k.sales_return_rate <= 5 ? "warn" : "bad",
 			},
 		]));
 
-		this.ranked("customers", d.top_customers, {
-			label: (r) => this.link("Customer", r.customer, r.customer_name),
-			value: (r) => this.money(r.amount),
-			sub: (r) => `${this.pct(r.share)}${r.outstanding > 0 ? ` · <span class="aqd-neg">${this.money(r.outstanding)} ${__("owed")}</span>` : ""}`,
-			bar: (r) => r.amount,
-			tone: "green",
+		this.hbar("customers", d.top_customers, {
+			label: (r) => r.customer_name || r.customer, value: (r) => r.amount, color: this.c("green"),
+			format: (v) => this.short(v), click: (r) => this.go_to("Customer", r.customer),
+			sub: (r) => `${this.pct(r.share)} of sales${r.outstanding > 0 ? ` · ${this.short(r.outstanding)} owed` : ""}`,
 		});
-
 		this.sales_team("team", d.sales_team, { compact: true });
-
-		this.ranked("sold", d.top_sold, {
-			label: (r) => this.item_label(r),
-			value: (r) => this.money(r.amount),
-			sub: (r) => `${this.qty(r.qty)} ${this.esc(r.uom)}`,
-			bar: (r) => r.amount,
+		this.hbar("sold", d.top_sold, {
+			label: (r) => r.item_name || r.item_code, value: (r) => r.amount, color: this.c("blue"),
+			format: (v) => this.short(v), click: (r) => this.go_to("Item", r.item_code),
+			sub: (r) => `${this.qty(r.qty)} ${r.uom || ""}`,
 		});
-
-		this.ranked("suppliers", d.top_suppliers, {
-			label: (r) => this.link("Supplier", r.supplier, r.supplier_name),
-			value: (r) => this.money(r.amount),
-			sub: (r) => `${this.pct(r.share)} ${__("of spend")}`,
-			bar: (r) => r.amount,
-			tone: "navy",
+		this.hbar("suppliers", d.top_suppliers, {
+			label: (r) => r.supplier_name || r.supplier, value: (r) => r.amount, color: this.c("navy"),
+			format: (v) => this.short(v), click: (r) => this.go_to("Supplier", r.supplier),
+			sub: (r) => `${this.pct(r.share)} of spend`,
 		});
-
-		this.ranked("bought", d.top_bought, {
-			label: (r) => this.item_label(r),
-			value: (r) => this.money(r.amount),
-			sub: (r) => `${this.qty(r.qty)} ${this.esc(r.uom)}`,
-			bar: (r) => r.amount,
-			tone: "navy",
+		this.hbar("bought", d.top_bought, {
+			label: (r) => r.item_name || r.item_code, value: (r) => r.amount, color: this.c("blue-2"),
+			format: (v) => this.short(v), click: (r) => this.go_to("Item", r.item_code),
+			sub: (r) => `${this.qty(r.qty)} ${r.uom || ""}`,
 		});
-
-		this.ranked("branches", d.branches, {
-			label: (r) => this.link("Warehouse", r.warehouse, r.warehouse_name),
-			value: (r) => this.money(r.stock_value),
-			sub: (r) => __("{0} items in stock", [r.skus]),
-			bar: (r) => r.stock_value,
-		});
+		this.donut("branches", d.branches.map((b) => b.warehouse_name || b.warehouse), d.branches.map((b) => b.stock_value),
+			{ center_label: __("Top warehouses") });
 
 		this.aging("ar_aging", d.receivable_aging, k.receivable);
 		this.aging("ap_aging", d.payable_aging, k.payable);
 
-		this.ranked("debtors", d.top_debtors, {
-			label: (r) => this.link("Customer", r.party, r.party_name),
-			value: (r) => this.money(r.outstanding),
-			sub: (r) => r.overdue
-				? `<span class="aqd-neg">${this.money(r.overdue)} ${__("overdue")}</span>${r.oldest_days ? ` · ${__("oldest {0} days", [r.oldest_days])}` : ""}`
-				: __("Nothing overdue"),
-			bar: (r) => r.outstanding,
-			tone: "red",
+		this.hbar("debtors", d.top_debtors, {
+			label: (r) => r.party_name || r.party, value: (r) => r.outstanding, color: this.c("red"),
+			format: (v) => this.short(v), click: (r) => this.go_to("Customer", r.party),
+			sub: (r) => (r.overdue ? `${this.short(r.overdue)} overdue · oldest ${r.oldest_days} days` : "Nothing overdue"),
 		});
 
-		this.chart("cash", {
-			type: "bar",
-			colors: this.colors(2, 1),
-			data: {
-				labels: d.cash_trend.labels,
-				datasets: [
-					{ name: __("Collected"), values: d.cash_trend.received },
-					{ name: __("Paid Out"), values: d.cash_trend.paid },
-				],
-			},
-			barOptions: { spaceRatio: 0.35 },
-			axisOptions: { xIsSeries: 1, shortenYAxisNumbers: 1, xAxisMode: "tick" },
-			empty_message: __("No payments in this period"),
-		});
+		this.combo("cash", d.cash_trend.labels, [
+			{ label: __("Collected"), data: d.cash_trend.received, color: this.c("green") },
+			{ label: __("Paid Out"), data: d.cash_trend.paid, color: this.c("navy") },
+		], { empty_message: __("No payments in this period") });
 	}
 
 	render_hero() {
-		const k = this.data.kpis;
+		const d = this.data;
+		const k = d.kpis;
 		const hour = new Date().getHours();
 		const greeting = hour < 12 ? __("Good morning") : hour < 17 ? __("Good afternoon") : __("Good evening");
-		const first = (frappe.boot.user.first_name || frappe.user.full_name() || "").split(" ")[0];
+		const first = ((frappe.boot.user && frappe.boot.user.first_name) || frappe.user.full_name() || "").split(" ")[0];
 		const f = this.get_filters();
+		const spark = (values) => this.sparkline(values).replace('class="aqd-spark"', 'class="aqd-spark-hero"');
 
-		const stat = (label, value, foot) => `
+		const stat = (label, value, title, foot, s) => `
 			<div class="aqd-hero-stat">
 				<div class="l">${label}</div>
-				<div class="v">${value}</div>
+				<div class="v" title="${this.esc(title)}">${value}</div>
 				<div class="f">${foot}</div>
+				${s || ""}
 			</div>`;
 
 		this.section("hero").html(`
 			<div class="aqd-hero-top">
 				<div>
 					<div class="aqd-hero-greet">${greeting}${first ? `, ${this.esc(first)}` : ""}</div>
-					<div class="aqd-hero-sub">${this.esc(this.data.company)} · ${this.date(f.from_date)} – ${this.date(f.to_date)}</div>
+					<div class="aqd-hero-sub">${this.esc(d.company)} · ${this.date(f.from_date)} – ${this.date(f.to_date)}</div>
 				</div>
 				<div class="aqd-hero-badge">${__(this.period)}</div>
 			</div>
 			<div class="aqd-hero-stats">
-				${stat(__("Sales"), this.money(k.sales), this.delta(k.sales, k.sales_prev))}
-				${stat(__("Net Profit"), this.money(k.profit), this.delta(k.profit, k.profit_prev))}
-				${stat(__("Cash & Bank"), this.money(k.cash), __("as at {0}", [this.date(f.to_date)]))}
-				${stat(__("Receivables"), this.money(k.receivable), k.receivable_overdue
-					? `${this.money(k.receivable_overdue)} ${__("overdue")}` : __("Nothing overdue"))}
+				${stat(__("Sales"), this.short(k.sales), this.money(k.sales), this.delta(k.sales, k.sales_prev), spark(d.pulse.sales))}
+				${stat(__("Net Profit"), this.short(k.profit), this.money(k.profit), this.delta(k.profit, k.profit_prev), spark(d.pulse.profit))}
+				${stat(__("Cash & Bank"), this.short(k.cash), this.money(k.cash), __("as at {0}", [this.date(f.to_date)]), spark(d.cash_trend.received))}
+				${stat(__("Receivables"), this.short(k.receivable), this.money(k.receivable),
+					k.receivable_overdue ? `${this.short(k.receivable_overdue)} ${__("overdue")}` : __("Nothing overdue"))}
 			</div>`);
-		this.fit(".aqd-hero-stat .v", 16);
+		this.fit(".aqd-hero-stat .v", 18);
 	}
 
 	render_attention() {
@@ -244,7 +209,7 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 				<div class="aqd-alert-body">
 					<div class="aqd-alert-title">
 						<span>${this.esc(a.title)}</span>
-						${a.amount != null ? `<span class="${a.level === "danger" ? "aqd-neg" : ""}">${this.money(Math.abs(a.amount))}</span>` : ""}
+						${a.amount != null ? `<span class="${a.level === "danger" ? "aqd-neg" : ""}">${this.short(Math.abs(a.amount))}</span>` : ""}
 					</div>
 					<div class="aqd-alert-detail">${this.esc(a.detail)}</div>
 				</div>
