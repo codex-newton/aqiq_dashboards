@@ -319,7 +319,7 @@
 .aqd-count { display: inline-flex; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--aqd-red); color: #fff; font-size: 11px; font-weight: 700; align-items: center; justify-content: center; margin-left: 8px; vertical-align: middle; }
 
 /* ---------- module links ---------- */
-.aqd-links { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.aqd-links { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 18px; }
 .aqd-link-card {
 	display: block; background: var(--aqd-card); border: 1px solid var(--aqd-border); border-radius: 14px; padding: 16px 18px;
 	color: var(--aqd-text) !important; text-decoration: none !important; transition: border-color 0.15s, transform 0.15s;

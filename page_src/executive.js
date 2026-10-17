@@ -28,6 +28,12 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 
 	layout() {
 		return `
+			<div class="aqd-links">${EXEC_MODULES.map(([route, title, desc]) => `
+				<a class="aqd-link-card" href="/app/${route}" data-route="${route}">
+					<div class="t">${__(title)}<span>→</span></div>
+					<div class="d">${__(desc)}</div>
+				</a>`).join("")}
+			</div>
 			<div class="aqd-hero" data-section="hero"></div>
 			<div class="aqd-kpis"></div>
 			<div class="aqd-grid aqd-grid-2-1">
@@ -52,12 +58,6 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 			<div class="aqd-grid aqd-grid-1-1">
 				${this.card("debtors", __("Largest Debtors"), __("Outstanding as at the To date"), { chart: true })}
 				${this.card("cash", __("Cash Flow"), __("Collections vs payments"), { chart: true, height: 260, trend: true })}
-			</div>
-			<div class="aqd-links">${EXEC_MODULES.map(([route, title, desc]) => `
-				<a class="aqd-link-card" href="/app/${route}" data-route="${route}">
-					<div class="t">${__(title)}<span>→</span></div>
-					<div class="d">${__(desc)}</div>
-				</a>`).join("")}
 			</div>
 		`;
 	}
