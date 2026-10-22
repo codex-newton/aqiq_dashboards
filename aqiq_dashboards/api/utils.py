@@ -17,7 +17,7 @@ from frappe import _
 from frappe.utils import add_days, add_months, cint, date_diff, flt, getdate
 from frappe.utils.nestedset import get_descendants_of
 
-PERIODS = ("Daily", "Monthly", "Quarterly", "Annually", "Custom")
+PERIODS = ("Daily", "Weekly", "Monthly", "Quarterly", "Annually", "Custom")
 TREND_DAYS_FOR_DAILY = 14
 TOP_N = 10
 CACHE_TTL = 300  # seconds
@@ -54,11 +54,13 @@ def parse_range(from_date, to_date, period):
 
 
 def previous_range(from_date, to_date, period="Custom"):
-	"""The comparison window: yesterday, the same days last month / quarter / year,
+	"""The comparison window: yesterday, the same days last week / month / quarter / year,
 	or for a custom range the same number of days immediately before it."""
-	shift = {"Daily": None, "Monthly": -1, "Quarterly": -3, "Annually": -12}.get(period, "custom")
+	shift = {"Daily": None, "Weekly": None, "Monthly": -1, "Quarterly": -3, "Annually": -12}.get(period, "custom")
 	if period == "Daily":
 		return add_days(from_date, -1), add_days(to_date, -1)
+	if period == "Weekly":
+		return add_days(from_date, -7), add_days(to_date, -7)
 	if shift == "custom":
 		span = date_diff(to_date, from_date) + 1
 		return add_days(from_date, -span), add_days(from_date, -1)
@@ -67,7 +69,7 @@ def previous_range(from_date, to_date, period="Custom"):
 
 def trend_grain(period, from_date, to_date):
 	"""Charts break the selected period down one level finer."""
-	if period in ("Daily", "Monthly"):
+	if period in ("Daily", "Weekly", "Monthly"):
 		return "Daily"
 	if period == "Quarterly":
 		return "Weekly"

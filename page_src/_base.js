@@ -19,6 +19,13 @@ aqiq_dashboards.CHART_SOURCES = [
 	"https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js",
 ];
 
+/** Monday of the current week (weeks run Monday to Sunday, as in the weekly trend buckets). */
+aqiq_dashboards.week_start = function () {
+	const t = frappe.datetime.str_to_obj(frappe.datetime.get_today());
+	t.setDate(t.getDate() - ((t.getDay() + 6) % 7));
+	return frappe.datetime.obj_to_str(t);
+};
+
 aqiq_dashboards.quarter_start = function () {
 	const t = frappe.datetime.str_to_obj(frappe.datetime.get_today());
 	const m = Math.floor(t.getMonth() / 3) * 3;
@@ -28,6 +35,7 @@ aqiq_dashboards.quarter_start = function () {
 /** Each toggle selects the current period up to today. */
 aqiq_dashboards.PERIOD_PRESETS = {
 	Daily: () => [frappe.datetime.get_today(), frappe.datetime.get_today()],
+	Weekly: () => [aqiq_dashboards.week_start(), frappe.datetime.get_today()],
 	Monthly: () => [frappe.datetime.month_start(), frappe.datetime.get_today()],
 	Quarterly: () => [aqiq_dashboards.quarter_start(), frappe.datetime.get_today()],
 	Annually: () => [frappe.datetime.year_start(), frappe.datetime.get_today()],
@@ -35,6 +43,7 @@ aqiq_dashboards.PERIOD_PRESETS = {
 
 aqiq_dashboards.COMPARE_LABELS = {
 	Daily: "vs yesterday",
+	Weekly: "vs same days last week",
 	Monthly: "vs same days last month",
 	Quarterly: "vs same days last quarter",
 	Annually: "vs same days last year",

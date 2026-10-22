@@ -20,12 +20,13 @@ Professional dashboards and reports for ERPNext, by Aqiq Solutions Limited.
 - Light / dark toggle on every dashboard. Light is the default; the choice is
   remembered per browser.
 - Period toggle on every dashboard, opening on the current month:
-  **Daily** = today, **Monthly** = this month to date, **Quarterly** = this quarter to date,
-  **Annually** = this year to date. Editing the dates by hand switches to **Custom**.
-- KPIs compare like with like: vs yesterday, the same days last month / quarter / year,
+  **Daily** = today, **Weekly** = this week (from Monday) to date, **Monthly** = this month to date,
+  **Quarterly** = this quarter to date, **Annually** = this year to date. Editing the dates by hand
+  switches to **Custom**.
+- KPIs compare like with like: vs yesterday, the same days last week / month / quarter / year,
   or for a custom range the same number of days before it.
 - Trend charts break the period down one level finer: days for a month, weeks for a
-  quarter, months for a year; Daily shows the last 14 days for context.
+  quarter, months for a year (days for a week); Daily shows the last 14 days for context.
 - Full width, the same way as the harvesting dashboard: each page renders into `page.body`,
   lifts the desk container cap, and puts its filter bar inside the body (sticky at the top).
 - Visual first: KPI tiles with sparklines, combo trend charts, ranked horizontal bars,
