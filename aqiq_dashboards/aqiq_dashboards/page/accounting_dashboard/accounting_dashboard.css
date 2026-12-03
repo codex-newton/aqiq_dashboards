@@ -329,6 +329,9 @@
 .aqd-link-card .t span { color: var(--aqd-blue); }
 .aqd-link-card .d { font-size: 12px; color: var(--aqd-muted); margin-top: 4px; }
 @media (max-width: 991px) { .aqd-links { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.aqd-top { padding: 18px 30px 14px; }
+.aqd-top .aqd-links { margin-bottom: 0; }
+@media (max-width: 900px) { .aqd-top { padding: 12px 14px; } }
 
 /* ---------- VAT summary ---------- */
 .aqd-vat { display: grid; gap: 4px; }

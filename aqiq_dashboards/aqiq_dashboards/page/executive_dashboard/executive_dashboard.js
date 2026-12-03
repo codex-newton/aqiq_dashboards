@@ -132,6 +132,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 
 		this.$wrapper.html(`
 			<div class="aqd" data-theme="${this.theme}">
+				${this.top()}
 				<div class="aqd-filter-bar">
 					${periods}
 					${filters.map((df) => `
@@ -243,6 +244,11 @@ aqiq_dashboards.Dashboard = class Dashboard {
 			kind === "pdf" ? this.download_pdf() : this.download_xlsx();
 		});
 		$(document).on("click", () => this.$root && this.$root.find(".aqd-dl-menu").prop("hidden", true));
+	}
+
+	/** Optional HTML above the filter bar (the Executive dashboard's module links). */
+	top() {
+		return "";
 	}
 
 	layout() {
@@ -452,7 +458,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 
 		const $copy = this.$root.clone(false);
 		$copy.attr("data-theme", "light").addClass("aqd-print");
-		$copy.find(".aqd-filter-bar, .aqd-updated, .aqd-error, .aqd-dl-menu").remove();
+		$copy.find(".aqd-top, .aqd-filter-bar, .aqd-updated, .aqd-error, .aqd-dl-menu").remove();
 		const originals = this.$root.find("canvas").get();
 		$copy.find("canvas").each((i, c) => {
 			const src = originals[i];
@@ -1067,15 +1073,22 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 		return [...EXEC_MODULES, ...hr];
 	}
 
-	layout() {
+	/** Links to the module dashboards, above the filters and heading. */
+	top() {
 		const modules = this.modules();
 		return `
-			<div class="aqd-links" style="--aqd-link-cols: ${modules.length}">${modules.map(([route, title, desc]) => `
-				<a class="aqd-link-card" href="/app/${route}" data-route="${route}">
-					<div class="t">${__(title)}<span>→</span></div>
-					<div class="d">${__(desc)}</div>
-				</a>`).join("")}
-			</div>
+			<div class="aqd-top">
+				<div class="aqd-links" style="--aqd-link-cols: ${modules.length}">${modules.map(([route, title, desc]) => `
+					<a class="aqd-link-card" href="/app/${route}" data-route="${route}">
+						<div class="t">${__(title)}<span>→</span></div>
+						<div class="d">${__(desc)}</div>
+					</a>`).join("")}
+				</div>
+			</div>`;
+	}
+
+	layout() {
+		return `
 			<div class="aqd-hero" data-section="hero"></div>
 			<div class="aqd-kpis"></div>
 			<div class="aqd-grid aqd-grid-2-1">

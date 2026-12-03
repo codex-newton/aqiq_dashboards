@@ -33,15 +33,22 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 		return [...EXEC_MODULES, ...hr];
 	}
 
-	layout() {
+	/** Links to the module dashboards, above the filters and heading. */
+	top() {
 		const modules = this.modules();
 		return `
-			<div class="aqd-links" style="--aqd-link-cols: ${modules.length}">${modules.map(([route, title, desc]) => `
-				<a class="aqd-link-card" href="/app/${route}" data-route="${route}">
-					<div class="t">${__(title)}<span>→</span></div>
-					<div class="d">${__(desc)}</div>
-				</a>`).join("")}
-			</div>
+			<div class="aqd-top">
+				<div class="aqd-links" style="--aqd-link-cols: ${modules.length}">${modules.map(([route, title, desc]) => `
+					<a class="aqd-link-card" href="/app/${route}" data-route="${route}">
+						<div class="t">${__(title)}<span>→</span></div>
+						<div class="d">${__(desc)}</div>
+					</a>`).join("")}
+				</div>
+			</div>`;
+	}
+
+	layout() {
+		return `
 			<div class="aqd-hero" data-section="hero"></div>
 			<div class="aqd-kpis"></div>
 			<div class="aqd-grid aqd-grid-2-1">

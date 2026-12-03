@@ -130,6 +130,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 
 		this.$wrapper.html(`
 			<div class="aqd" data-theme="${this.theme}">
+				${this.top()}
 				<div class="aqd-filter-bar">
 					${periods}
 					${filters.map((df) => `
@@ -241,6 +242,11 @@ aqiq_dashboards.Dashboard = class Dashboard {
 			kind === "pdf" ? this.download_pdf() : this.download_xlsx();
 		});
 		$(document).on("click", () => this.$root && this.$root.find(".aqd-dl-menu").prop("hidden", true));
+	}
+
+	/** Optional HTML above the filter bar (the Executive dashboard's module links). */
+	top() {
+		return "";
 	}
 
 	layout() {
@@ -450,7 +456,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 
 		const $copy = this.$root.clone(false);
 		$copy.attr("data-theme", "light").addClass("aqd-print");
-		$copy.find(".aqd-filter-bar, .aqd-updated, .aqd-error, .aqd-dl-menu").remove();
+		$copy.find(".aqd-top, .aqd-filter-bar, .aqd-updated, .aqd-error, .aqd-dl-menu").remove();
 		const originals = this.$root.find("canvas").get();
 		$copy.find("canvas").each((i, c) => {
 			const src = originals[i];
