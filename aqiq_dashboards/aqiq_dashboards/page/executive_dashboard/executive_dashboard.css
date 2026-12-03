@@ -340,3 +340,42 @@
 .aqd-gauges.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .aqd-gauge-stat { font-size: 12px; color: var(--aqd-muted); margin-top: 6px; }
 .aqd-gauge-stat b { color: var(--aqd-text); }
+
+/* ---------- download menu ---------- */
+.aqd-dl { position: relative; }
+.aqd-dl-menu {
+	position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 210px; padding: 6px;
+	background: var(--aqd-card); border: 1px solid var(--aqd-border); border-radius: 12px; box-shadow: var(--aqd-shadow);
+}
+.aqd-dl-menu[hidden] { display: none; }
+.aqd-dl-menu button {
+	display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: 8px 10px;
+	background: none; border: 0; border-radius: 8px; color: var(--aqd-text); text-align: left; cursor: pointer;
+}
+.aqd-dl-menu button:hover { background: var(--aqd-bg); }
+.aqd-dl-menu button b { font-size: 13px; }
+.aqd-dl-menu button span { font-size: 11px; color: var(--aqd-muted); }
+
+/* ---------- print / PDF ---------- */
+.aqd-print-root { display: none; }
+.aqd-print-meta { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 11px; color: var(--aqd-muted); margin: -6px 0 14px; }
+.aqd-print-img { display: block; width: 100%; height: 100%; object-fit: contain; }
+@media print {
+	@page { size: A4 landscape; margin: 9mm; }
+	body.aqd-printing > *:not(.aqd-print-root) { display: none !important; }
+	body.aqd-printing { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+	body.aqd-printing .aqd-print-root { display: block; }
+	/* lay out at desktop width, then scale to the A4 landscape printable width (~986px) */
+	.aqd-print { -webkit-print-color-adjust: exact; print-color-adjust: exact; background: #fff; min-height: 0; width: 1440px; zoom: 0.68; }
+	.aqd-print .aqd-body { padding: 0 !important; }
+	.aqd-print .aqd-seg, .aqd-print .aqd-alert-go, .aqd-print .aqd-icon-btn { display: none !important; }
+	.aqd-print .aqd-card, .aqd-print .aqd-kpi, .aqd-print .aqd-alert, .aqd-print tr { break-inside: avoid; page-break-inside: avoid; }
+	.aqd-print .aqd-card, .aqd-print .aqd-kpi { box-shadow: none !important; }
+	/* the printed page is narrower than a desktop screen: keep the desktop grid */
+	.aqd-print .aqd-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
+	.aqd-print .aqd-grid-2-1 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) !important; }
+	.aqd-print .aqd-grid-1-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) !important; }
+	.aqd-print .aqd-grid-1-1 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+	.aqd-print .aqd-grid-1-1-1 { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+	.aqd-print .aqd-table-wrap { overflow: visible !important; max-height: none !important; }
+}

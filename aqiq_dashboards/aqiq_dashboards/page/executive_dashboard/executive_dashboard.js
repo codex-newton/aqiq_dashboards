@@ -56,6 +56,7 @@ aqiq_dashboards.ICONS = {
 	sun: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
 	moon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>`,
 	refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
+	download: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 21h14"/></svg>`,
 };
 
 /** Load Chart.js from the app, falling back to the CDN. Always resolves (never blocks the page). */
@@ -140,6 +141,13 @@ aqiq_dashboards.Dashboard = class Dashboard {
 						</div>`).join("")}
 					<div class="aqd-filter aqd-filter-actions">
 						<button type="button" class="aqd-icon-btn primary" data-action="refresh" title="${__("Refresh now")}">${aqiq_dashboards.ICONS.refresh}</button>
+						<div class="aqd-dl">
+							<button type="button" class="aqd-icon-btn" data-action="download" title="${__("Download")}">${aqiq_dashboards.ICONS.download}</button>
+							<div class="aqd-dl-menu" hidden>
+								<button type="button" data-download="pdf"><b>PDF</b><span>${__("Print-ready, as shown")}</span></button>
+								<button type="button" data-download="xlsx"><b>Excel</b><span>${__("KPIs, tables and chart data")}</span></button>
+							</div>
+						</div>
 						<button type="button" class="aqd-icon-btn" data-action="theme"></button>
 					</div>
 				</div>
@@ -224,6 +232,17 @@ aqiq_dashboards.Dashboard = class Dashboard {
 		this.$root.on("click", "[data-period]", (e) => this.apply_period($(e.currentTarget).attr("data-period")));
 		this.$root.on("click", "[data-action=theme]", () => this.toggle_theme());
 		this.$root.on("click", "[data-action=refresh]", () => this.refresh(true));
+		this.$root.on("click", "[data-action=download]", (e) => {
+			e.stopPropagation();
+			this.$root.find(".aqd-dl-menu").prop("hidden", (_i, h) => !h);
+		});
+		this.$root.on("click", "[data-download]", (e) => {
+			const kind = $(e.currentTarget).attr("data-download");
+			this.$root.find(".aqd-dl-menu").prop("hidden", true);
+			if (!this.data) return frappe.show_alert({ message: __("Wait for the dashboard to load"), indicator: "orange" });
+			kind === "pdf" ? this.download_pdf() : this.download_xlsx();
+		});
+		$(document).on("click", () => this.$root && this.$root.find(".aqd-dl-menu").prop("hidden", true));
 	}
 
 	layout() {
@@ -337,6 +356,136 @@ aqiq_dashboards.Dashboard = class Dashboard {
 
 	show_error(msg) {
 		this.$root.find(".aqd-error").html(msg).prop("hidden", false);
+	}
+
+	// ---------- downloads ----------
+
+	/** Filters as label / value pairs, for the PDF header and the Excel summary. */
+	filter_summary() {
+		const out = [
+			[__("Company"), this.fields.company.get_value() || ""],
+			[__("Period"), this.period === "Custom" ? __("Custom") : __(this.period)],
+			[__("From Date"), this.date(this.state.from_date)],
+			[__("To Date"), this.date(this.state.to_date)],
+		];
+		this.cfg.filters.forEach((df) => {
+			const v = this.fields[df.fieldname] && this.fields[df.fieldname].get_value();
+			if (v) out.push([df.label, v]);
+		});
+		return out;
+	}
+
+	card_title(el) {
+		const $t = $(el).closest(".aqd-card").find(".aqd-title").first().clone();
+		$t.find(".aqd-count").remove();
+		return $t.text().replace(/\s+/g, " ").trim();
+	}
+
+	/** Visible text of an element, with a space between child elements ("▲ 4% vs last month"). */
+	text(el) {
+		const $c = $(el).clone();
+		$c.find("*").each((_i, c) => $(c).append(" "));
+		return $c.text().replace(/\s+/g, " ").trim();
+	}
+
+	/** Excel: a Summary sheet (filters, KPI tiles, alerts), one sheet per table and per chart. */
+	download_xlsx() {
+		const sheets = [];
+		const company = this.fields.company.get_value() || "";
+
+		const summary = [[__("Measure"), __("Value"), __("Detail")]];
+		this.filter_summary().forEach(([k, v]) => summary.push([k, v, ""]));
+		summary.push(["", "", ""]);
+		this.$root.find(".aqd-kpi").each((_i, el) => {
+			const $v = $(el).find(".aqd-kpi-value");
+			const shown = this.text($v);
+			const full = $v.attr("title") || "";
+			// abbreviated money (1.2M) exports its full value; any other tooltip goes to Detail
+			const compact = /\d[KMB]$/.test(shown) && full;
+			const detail = [this.text($(el).find(".aqd-kpi-foot")), !compact && full ? full : ""].filter(Boolean).join(" · ");
+			summary.push([this.text($(el).find(".aqd-kpi-label")), compact ? full : shown, detail]);
+		});
+		this.$root.find(".aqd-alert").each((_i, el) => {
+			summary.push([this.text($(el).find(".aqd-alert-title")), "", this.text($(el).find(".aqd-alert-detail"))]);
+		});
+		sheets.push({ name: __("Summary"), caption: `${this.cfg.title} · ${company}`, rows: summary });
+
+		this.$root.find(".aqd-content table.aqd-table").each((_i, table) => {
+			const rows = [];
+			$(table).find("tr").each((_j, tr) => {
+				rows.push($(tr).children("th,td").map((_k, c) => this.text(c)).get());
+			});
+			if (rows.length > 1) sheets.push({ name: this.card_title(table), rows });
+		});
+
+		Object.entries(this.charts).forEach(([key, chart]) => {
+			const canvas = this.$root.find(`canvas[data-chart="${key}"]`)[0];
+			if (!chart || !canvas || !$(canvas).is(":visible")) return;
+			const labels = chart.data.labels || [];
+			const sets = (chart.data.datasets || []).filter((ds) => ds.data && ds.data.length);
+			if (!labels.length || !sets.length) return;
+			const title = this.card_title(canvas);
+			const rows = [["", ...sets.map((ds) => ds.label || title || __("Value"))]];
+			labels.forEach((label, i) => rows.push([Array.isArray(label) ? label.join(" ") : label, ...sets.map((ds) => {
+				const v = ds.data[i];
+				return v && typeof v === "object" ? (v.x ?? v.y ?? "") : v;
+			})]));
+			const suffix = ` (${__("chart")})`;
+			const short_title = title.length + suffix.length > 31 ? `${title.slice(0, 30 - suffix.length).trim()}…` : title;
+			sheets.push({ name: `${short_title}${suffix}`, rows });
+		});
+
+		const method = this.cfg.export_method || this.cfg.method.replace(/\.[^.]+\.get_dashboard_data$/, ".export.download_xlsx");
+		open_url_post(`/api/method/${method}`, {
+			title: `${this.cfg.title} ${company}`.trim(),
+			sheets: JSON.stringify(sheets),
+		});
+	}
+
+	/** PDF: a light, print-ready copy of the dashboard with charts frozen as images, then the
+	 * browser print dialog ("Save as PDF"). The live page is restored afterwards. */
+	download_pdf() {
+		const was_dark = this.theme === "dark";
+		this._printing = true;
+		if (was_dark) this.$root.attr("data-theme", "light");
+		this.safe_render(); // redraw charts in light colours, without animation
+
+		const $copy = this.$root.clone(false);
+		$copy.attr("data-theme", "light").addClass("aqd-print");
+		$copy.find(".aqd-filter-bar, .aqd-updated, .aqd-error, .aqd-dl-menu").remove();
+		const originals = this.$root.find("canvas").get();
+		$copy.find("canvas").each((i, c) => {
+			const src = originals[i];
+			if (src && $(src).is(":visible") && src.width) {
+				$(c).replaceWith(`<img class="aqd-print-img" src="${src.toDataURL("image/png")}" alt="">`);
+			}
+		});
+		const meta = this.filter_summary().map(([k, v]) => `<span><b>${this.esc(k)}:</b> ${this.esc(v)}</span>`).join("");
+		$copy.find(".aqd-toolbar").after(
+			`<div class="aqd-print-meta">${meta}<span><b>${__("Printed")}:</b> ${this.esc(frappe.datetime.str_to_user(frappe.datetime.now_datetime()))}</span></div>`
+		);
+
+		const $holder = $('<div class="aqd-print-root"></div>').append($copy).appendTo(document.body);
+		document.body.classList.add("aqd-printing");
+
+		let restored = false;
+		const restore = () => {
+			if (restored) return;
+			restored = true;
+			document.body.classList.remove("aqd-printing");
+			$holder.remove();
+			this._printing = false;
+			if (was_dark) {
+				this.$root.attr("data-theme", "dark");
+				this.safe_render();
+			}
+		};
+		window.addEventListener("afterprint", restore, { once: true });
+		// let the images decode before the print snapshot
+		setTimeout(() => {
+			window.print();
+			setTimeout(restore, 1000);
+		}, 300);
 	}
 
 	// ---------- theme ----------
@@ -532,6 +681,7 @@ aqiq_dashboards.Dashboard = class Dashboard {
 		Chart.defaults.font.size = 11;
 		Chart.defaults.color = this.c("muted");
 
+		if (this._printing) config.options = Object.assign({}, config.options, { animation: false });
 		this.charts[key] = new Chart(canvas, config);
 		return this.charts[key];
 	}
