@@ -542,6 +542,19 @@ aqiq_dashboards.Dashboard = class Dashboard {
 		return format_currency(v || 0, this.data.currency, 0);
 	}
 
+	/** Money in a given currency, e.g. a USD bank account. */
+	money_in(v, currency, decimals = 2) {
+		return format_currency(v || 0, currency, decimals);
+	}
+
+	/** Per-currency totals for a tile foot: "KES 1.2M · USD 15.4K". Empty when there is only
+	 * the company currency, so single-currency companies see no change. */
+	currency_breakdown(totals) {
+		const list = totals || [];
+		if (!list.length || (list.length === 1 && list[0].is_company_currency)) return "";
+		return list.map((c) => `<b>${this.esc(c.currency)}</b> ${this.short(c.balance, false)}`).join(" · ");
+	}
+
 	/** Compact money for tiles and axes: 1.2M, 845K. */
 	short(v, with_currency = true) {
 		const a = Math.abs(v || 0);
@@ -1248,7 +1261,7 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 			<div class="aqd-hero-stats">
 				${stat(__("Sales"), this.short(k.sales), this.money(k.sales), this.delta(k.sales, k.sales_prev), spark(d.pulse.sales))}
 				${stat(__("Net Profit"), this.short(k.profit), this.money(k.profit), this.delta(k.profit, k.profit_prev), spark(d.pulse.profit))}
-				${stat(__("Cash & Bank"), this.short(k.cash), this.money(k.cash), __("as at {0}", [this.date(f.to_date)]), spark(d.cash_trend.received))}
+				${stat(__("Cash & Bank"), this.short(k.cash), this.money(k.cash), this.currency_breakdown(k.cash_currencies) || __("as at {0}", [this.date(f.to_date)]), spark(d.cash_trend.received))}
 				${stat(__("Receivables"), this.short(k.receivable), this.money(k.receivable),
 					k.receivable_overdue ? `${this.short(k.receivable_overdue)} ${__("overdue")}` : __("Nothing overdue"))}
 			</div>`);

@@ -99,6 +99,7 @@ def build(f, period):
 		"profit_prev": prev_profit,
 		"net_margin": ((income - expense) / income * 100) if income else 0,
 		"cash": accounting.cash_balance(company, to_date),
+		"cash_currencies": accounting.cash_by_currency(accounting.cash_by_account(company, to_date), company),
 		"receivable": receivable,
 		"receivable_overdue": receivable_overdue,
 		"payable": payable,

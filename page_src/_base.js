@@ -540,6 +540,19 @@ aqiq_dashboards.Dashboard = class Dashboard {
 		return format_currency(v || 0, this.data.currency, 0);
 	}
 
+	/** Money in a given currency, e.g. a USD bank account. */
+	money_in(v, currency, decimals = 2) {
+		return format_currency(v || 0, currency, decimals);
+	}
+
+	/** Per-currency totals for a tile foot: "KES 1.2M · USD 15.4K". Empty when there is only
+	 * the company currency, so single-currency companies see no change. */
+	currency_breakdown(totals) {
+		const list = totals || [];
+		if (!list.length || (list.length === 1 && list[0].is_company_currency)) return "";
+		return list.map((c) => `<b>${this.esc(c.currency)}</b> ${this.short(c.balance, false)}`).join(" · ");
+	}
+
 	/** Compact money for tiles and axes: 1.2M, 845K. */
 	short(v, with_currency = true) {
 		const a = Math.abs(v || 0);

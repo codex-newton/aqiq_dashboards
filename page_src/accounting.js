@@ -37,8 +37,8 @@ class AccountingDashboard extends aqiq_dashboards.Dashboard {
 				${this.card("outlook", __("Cash Outlook"), __("Open invoices falling due over the next 30 days"), { chart: true, height: 280 })}
 				${this.card("cash", __("Collections vs Payments"), __("Payment Entries"), { chart: true, height: 280, trend: true })}
 			</div>
-			<div class="aqd-grid aqd-grid-1-1">
-				${this.card("cash_accounts", __("Cash & Bank Balances"), __("By account, as at the To date"), { chart: true })}
+			<div class="aqd-grid aqd-grid-2-1">
+				${this.card("cash_accounts", __("Cash & Bank Balances"), __("Every bank and cash account by currency, as at the To date"))}
 				${this.card("modes", __("Collections by Payment Mode"), __("M-Pesa, bank, cash and others"), { chart: true, height: 200 })}
 			</div>
 			${this.card("debtors", __("Customers with the Highest Debt"), __("Outstanding as at the To date"))}
@@ -48,6 +48,55 @@ class AccountingDashboard extends aqiq_dashboards.Dashboard {
 				${this.card("expenses", __("Where the Money Goes"), __("Top expense heads"), { chart: true, height: 200 })}
 			</div>
 		`;
+	}
+
+	/** Bank and cash balances: a total per currency, then every account grouped by currency,
+	 * each in its own currency with the company-currency equivalent as booked. */
+	render_cash_accounts() {
+		const d = this.data;
+		const accounts = d.cash_accounts || [];
+		if (!accounts.length) return this.section("cash_accounts").html(this.empty(__("No bank or cash accounts")));
+		const base = d.currency;
+		const neg = (v) => (flt(v) < 0 ? "aqd-neg" : "");
+		const chips = d.cash_currencies.map((c) => `
+			<div class="aqd-ccy">
+				<div class="aqd-ccy-code">${this.esc(c.currency)}</div>
+				<div class="aqd-ccy-value ${neg(c.balance)}">${this.money_in(c.balance, c.currency)}</div>
+				<div class="aqd-small">${c.is_company_currency ? "" : `≈ ${this.money(c.base_balance)} · `}${__("{0} accounts", [c.accounts])}</div>
+			</div>`).join("");
+
+		const rows = [];
+		d.cash_currencies.forEach((c) => {
+			const group = accounts.filter((a) => a.account_currency === c.currency);
+			group.forEach((a) => rows.push(`
+				<tr>
+					<td class="clip">${this.link("Account", a.account, a.account_name)}${a.disabled ? ` <span class="aqd-pill amber">${__("Disabled")}</span>` : ""}</td>
+					<td><span class="aqd-pill ${a.account_type === "Cash" ? "green" : "blue"}">${__(a.account_type)}</span></td>
+					<td class="num ${neg(a.balance)}"><b>${this.money_in(a.balance, a.account_currency)}</b></td>
+					<td class="num ${neg(a.base_balance)}">${this.money(a.base_balance)}</td>
+				</tr>`));
+			rows.push(`
+				<tr class="aqd-subtotal">
+					<td colspan="2">${__("Total {0}", [this.esc(c.currency)])}</td>
+					<td class="num ${neg(c.balance)}">${this.money_in(c.balance, c.currency)}</td>
+					<td class="num ${neg(c.base_balance)}">${this.money(c.base_balance)}</td>
+				</tr>`);
+		});
+		const total = d.cash_currencies.reduce((s, c) => s + flt(c.base_balance), 0);
+		this.section("cash_accounts").html(`
+			<div class="aqd-ccys">${chips}</div>
+			<div class="aqd-table-wrap"><table class="aqd-table">
+				<thead><tr>
+					<th>${__("Account")}</th><th>${__("Type")}</th>
+					<th class="num">${__("Balance")}</th><th class="num">${__("In {0}", [this.esc(base)])}</th>
+				</tr></thead>
+				<tbody>${rows.join("")}
+					<tr class="aqd-grandtotal">
+						<td colspan="3">${__("All accounts in {0}", [this.esc(base)])}</td>
+						<td class="num ${neg(total)}">${this.money(total)}</td>
+					</tr>
+				</tbody>
+			</table></div>`);
 	}
 
 	render() {
@@ -62,7 +111,10 @@ class AccountingDashboard extends aqiq_dashboards.Dashboard {
 				foot: `${this.delta(k.profit, k.profit_prev)} · ${this.pct(k.margin)} ${__("margin")}`,
 				tone: k.profit < 0 ? "red" : "green", spark: d.pl_trend.profit,
 			},
-			{ label: __("Cash & Bank"), value: this.short(k.cash), title: this.money(k.cash), foot: __("Balance as at the To date"), tone: "blue" },
+			{
+				label: __("Cash & Bank"), value: this.short(k.cash), title: this.money(k.cash),
+				foot: this.currency_breakdown(d.cash_currencies) || __("Balance as at the To date"), tone: "blue",
+			},
 			{
 				label: __("Receivables"), value: this.short(k.receivable), title: this.money(k.receivable),
 				foot: k.receivable_overdue ? `<span class="aqd-neg">${this.short(k.receivable_overdue)} ${__("overdue")}</span> · ${__("{0} debtors", [k.debtors])}` : __("Nothing overdue"),
@@ -124,12 +176,7 @@ class AccountingDashboard extends aqiq_dashboards.Dashboard {
 			{ label: __("Paid Out"), data: d.cash_trend.paid, color: this.c("navy") },
 		], { empty_message: __("No payments in this period") });
 
-		this.hbar("cash_accounts", d.cash_accounts, {
-			label: (r) => r.account_name, value: (r) => r.balance,
-			colors: (r) => (flt(r.balance) < 0 ? this.c("red") : r.account_type === "Cash" ? this.c("green") : this.c("blue")),
-			format: (v) => this.short(v), click: (r) => this.go_to("Account", r.account),
-			sub: (r) => r.account_type, empty_message: __("No bank or cash accounts with a balance"),
-		});
+		this.render_cash_accounts();
 
 		this.donut("modes", d.payment_modes.labels, d.payment_modes.values,
 			{ center_label: __("Collected"), empty_message: __("No collections in this period") });

@@ -61,6 +61,7 @@ def build(f, period):
 	prev_collected = collected_total(company, prev_from, prev_to)
 	trend_pl = pl if tf is f else pl_by_date(company, tf.from_date, tf.to_date)
 	trend_cash = cash if tf is f else cash_by_date(company, tf.from_date, tf.to_date)
+	cash_accounts = cash_by_account(company, to_date)
 
 	debtors = open_by_party(company, "Customer", "Receivable", to_date)
 	creditors = open_by_party(company, "Supplier", "Payable", to_date)
@@ -85,7 +86,7 @@ def build(f, period):
 			"profit": income - expense,
 			"profit_prev": flt(prev_pl.income) - flt(prev_pl.expense),
 			"margin": ((income - expense) / income * 100) if income else 0,
-			"cash": cash_balance(company, to_date),
+			"cash": flt(sum(flt(r.base_balance) for r in cash_accounts), 2),
 			"receivable": receivable,
 			"receivable_overdue": receivable_overdue,
 			"debtors": len([d for d in debtors if d.outstanding > 0]),
@@ -106,7 +107,8 @@ def build(f, period):
 		"vat_trend": fold_trend(vat_by_date(company, tf.from_date, tf.to_date), "posting_date",
 			{"output": "output", "input": "input", "net": "net"}, tf.from_date, tf.to_date, grain),
 		"pnl": pnl_breakdown(company, from_date, to_date, income, expense),
-		"cash_accounts": cash_by_account(company, to_date),
+		"cash_accounts": cash_accounts,
+		"cash_currencies": cash_by_currency(cash_accounts, company),
 		"payment_modes": collections_by_mode(company, from_date, to_date),
 		"outlook": cash_outlook(company, to_date),
 		"receivable_aging": aging_totals(debtors),
@@ -172,20 +174,49 @@ def vat_position(company, from_date, to_date):
 
 
 def cash_by_account(company, to_date):
-	return frappe.db.sql(
+	"""Every bank and cash account with its balance as at To Date, both in the account's own
+	currency (a USD account in USD) and in company currency as booked. Disabled accounts are
+	listed only while they still hold a balance."""
+	rows = frappe.db.sql(
 		"""
-		SELECT acc.name AS account, acc.account_name, acc.account_type, SUM(gle.debit - gle.credit) AS balance
-		FROM `tabGL Entry` gle
-		INNER JOIN `tabAccount` acc ON acc.name = gle.account
-		WHERE gle.company = %(company)s AND gle.is_cancelled = 0 AND gle.posting_date <= %(to_date)s
-			AND acc.account_type IN ('Bank', 'Cash')
-		GROUP BY acc.name, acc.account_name, acc.account_type
-		HAVING ABS(SUM(gle.debit - gle.credit)) > 0.005
-		ORDER BY balance DESC
+		SELECT acc.name AS account, acc.account_name, acc.account_type, acc.account_currency,
+			MAX(acc.disabled) AS disabled,
+			IFNULL(SUM(gle.debit_in_account_currency - gle.credit_in_account_currency), 0) AS balance,
+			IFNULL(SUM(gle.debit - gle.credit), 0) AS base_balance
+		FROM `tabAccount` acc
+		LEFT JOIN `tabGL Entry` gle
+			ON gle.account = acc.name AND gle.is_cancelled = 0 AND gle.posting_date <= %(to_date)s
+		WHERE acc.company = %(company)s AND acc.is_group = 0 AND acc.account_type IN ('Bank', 'Cash')
+		GROUP BY acc.name, acc.account_name, acc.account_type, acc.account_currency
+		HAVING MAX(acc.disabled) = 0 OR ABS(SUM(gle.debit - gle.credit)) > 0.005
 		""",
 		{"company": company, "to_date": to_date},
 		as_dict=True,
 	)
+	default = company_currency(company)
+	for r in rows:
+		r.account_currency = r.account_currency or default
+		r.balance = flt(r.balance, 2)
+		r.base_balance = flt(r.base_balance, 2)
+	# company currency first, then the others alphabetically; largest balance first within each
+	rows.sort(key=lambda r: (r.account_currency != default, r.account_currency, -r.base_balance))
+	return rows
+
+
+def cash_by_currency(accounts, company):
+	"""Bank and cash totals per account currency, with the company-currency equivalent."""
+	default = company_currency(company)
+	out = {}
+	for r in accounts:
+		c = out.setdefault(r.account_currency, frappe._dict(
+			currency=r.account_currency, balance=0.0, base_balance=0.0, accounts=0, is_company_currency=r.account_currency == default))
+		c.balance += flt(r.balance)
+		c.base_balance += flt(r.base_balance)
+		c.accounts += 1
+	totals = sorted(out.values(), key=lambda c: (not c.is_company_currency, c.currency))
+	for c in totals:
+		c.balance, c.base_balance = flt(c.balance, 2), flt(c.base_balance, 2)
+	return totals
 
 
 def collections_by_mode(company, from_date, to_date):

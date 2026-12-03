@@ -382,3 +382,11 @@
 	.aqd-print .aqd-grid-1-1-1 { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
 	.aqd-print .aqd-table-wrap { overflow: visible !important; max-height: none !important; }
 }
+
+/* ---------- balances by currency ---------- */
+.aqd-ccys { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.aqd-ccy { background: var(--aqd-bg); border-radius: 12px; padding: 10px 14px; }
+.aqd-ccy-code { font-size: 11px; font-weight: 800; letter-spacing: 0.06em; color: var(--aqd-muted); }
+.aqd-ccy-value { font-size: 18px; font-weight: 800; margin: 2px 0; }
+.aqd-table tr.aqd-subtotal td { font-weight: 700; background: var(--aqd-bg); }
+.aqd-table tr.aqd-grandtotal td { font-weight: 800; border-top: 2px solid var(--aqd-border); }

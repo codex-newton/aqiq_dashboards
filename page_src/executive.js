@@ -208,7 +208,7 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 			<div class="aqd-hero-stats">
 				${stat(__("Sales"), this.short(k.sales), this.money(k.sales), this.delta(k.sales, k.sales_prev), spark(d.pulse.sales))}
 				${stat(__("Net Profit"), this.short(k.profit), this.money(k.profit), this.delta(k.profit, k.profit_prev), spark(d.pulse.profit))}
-				${stat(__("Cash & Bank"), this.short(k.cash), this.money(k.cash), __("as at {0}", [this.date(f.to_date)]), spark(d.cash_trend.received))}
+				${stat(__("Cash & Bank"), this.short(k.cash), this.money(k.cash), this.currency_breakdown(k.cash_currencies) || __("as at {0}", [this.date(f.to_date)]), spark(d.cash_trend.received))}
 				${stat(__("Receivables"), this.short(k.receivable), this.money(k.receivable),
 					k.receivable_overdue ? `${this.short(k.receivable_overdue)} ${__("overdue")}` : __("Nothing overdue"))}
 			</div>`);
