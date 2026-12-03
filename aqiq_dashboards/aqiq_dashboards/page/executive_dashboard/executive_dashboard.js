@@ -1060,9 +1060,17 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 		});
 	}
 
+	/** The module dashboards, plus HR when Aqiq HRM Reports is installed and the user may open it. */
+	modules() {
+		const pages = frappe.boot.page_info || {};
+		const hr = pages["hr-dashboard"] ? [["hr-dashboard", "HR", "Attendance, leave, lateness and headcount"]] : [];
+		return [...EXEC_MODULES, ...hr];
+	}
+
 	layout() {
+		const modules = this.modules();
 		return `
-			<div class="aqd-links">${EXEC_MODULES.map(([route, title, desc]) => `
+			<div class="aqd-links" style="--aqd-link-cols: ${modules.length}">${modules.map(([route, title, desc]) => `
 				<a class="aqd-link-card" href="/app/${route}" data-route="${route}">
 					<div class="t">${__(title)}<span>→</span></div>
 					<div class="d">${__(desc)}</div>
