@@ -15,6 +15,7 @@ const EXEC_MODULES = [
 	["procurement-dashboard", "Procurement", "Suppliers, purchases, returns and prices"],
 	["stock-dashboard", "Stock", "Warehouses, transfers, reorders and slow stock"],
 	["accounting-dashboard", "Accounting", "Profit, cash, debtors, creditors and withholding"],
+	["admin-dashboard", "Admin", "Petty cash balances, spending and top-ups"],
 ];
 
 class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
@@ -26,11 +27,12 @@ class ExecutiveDashboard extends aqiq_dashboards.Dashboard {
 		});
 	}
 
-	/** The module dashboards, plus HR when Aqiq HRM Reports is installed and the user may open it. */
+	/** The dashboards this user may open (each has its own role), plus HR when Aqiq HRM
+	 * Reports is installed. */
 	modules() {
 		const pages = frappe.boot.page_info || {};
-		const hr = pages["hr-dashboard"] ? [["hr-dashboard", "HR", "Attendance, leave, lateness and headcount"]] : [];
-		return [...EXEC_MODULES, ...hr];
+		const all = [...EXEC_MODULES, ["hr-dashboard", "HR", "Attendance, leave, lateness and headcount"]];
+		return all.filter(([route]) => pages[route]);
 	}
 
 	/** Links to the module dashboards, above the filters and heading. */

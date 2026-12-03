@@ -41,7 +41,7 @@ AGING = (
 
 @frappe.whitelist()
 def get_dashboard_data(company, from_date, to_date, period="Monthly", refresh=0, **kwargs):
-	check_access("GL Entry", company)
+	check_access("GL Entry", company, dashboard="accounting")
 	# lists every debtor and creditor
 	check_unrestricted(("Customer", "GL Entry"), ("Supplier", "GL Entry"))
 	from_date, to_date, period = parse_range(from_date, to_date, period)

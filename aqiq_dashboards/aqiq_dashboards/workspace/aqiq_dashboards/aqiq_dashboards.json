@@ -1,6 +1,6 @@
 {
  "charts": [],
- "content": "[{\"id\": \"hdr0\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Executive</b></span>\", \"col\": 12}}, {\"id\": \"sc0\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Executive Dashboard\", \"col\": 12}}, {\"id\": \"hdr1\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Modules</b></span>\", \"col\": 12}}, {\"id\": \"sc1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Sales Dashboard\", \"col\": 3}}, {\"id\": \"sc2\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Procurement Dashboard\", \"col\": 3}}, {\"id\": \"sc3\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Stock Dashboard\", \"col\": 3}}, {\"id\": \"sc4\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Accounting Dashboard\", \"col\": 3}}, {\"id\": \"hdr2\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Reports</b></span>\", \"col\": 12}}, {\"id\": \"sc5\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Procurement Register\", \"col\": 3}}]",
+ "content": "[{\"id\": \"hdr0\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Executive</b></span>\", \"col\": 12}}, {\"id\": \"sc0\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Executive Dashboard\", \"col\": 12}}, {\"id\": \"hdr1\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Modules</b></span>\", \"col\": 12}}, {\"id\": \"sc1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Sales Dashboard\", \"col\": 3}}, {\"id\": \"sc2\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Procurement Dashboard\", \"col\": 3}}, {\"id\": \"sc3\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Stock Dashboard\", \"col\": 3}}, {\"id\": \"sc4\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Accounting Dashboard\", \"col\": 3}}, {\"id\": \"sc6\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Admin Dashboard\", \"col\": 3}}, {\"id\": \"hdr2\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Reports</b></span>\", \"col\": 12}}, {\"id\": \"sc5\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Procurement Register\", \"col\": 3}}, {\"id\": \"hdr3\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Settings</b></span>\", \"col\": 12}}, {\"id\": \"sc7\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Aqiq Dashboard Settings\", \"col\": 3}}]",
  "creation": "2026-09-27 00:00:00.000000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -12,7 +12,7 @@
  "is_hidden": 0,
  "label": "Aqiq Dashboards",
  "links": [],
- "modified": "2026-09-27 00:00:00.000000",
+ "modified": "2026-12-03 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Aqiq Dashboards",
  "name": "Aqiq Dashboards",
@@ -60,11 +60,25 @@
    "type": "Page"
   },
   {
+   "color": "Orange",
+   "doc_view": "",
+   "label": "Admin Dashboard",
+   "link_to": "admin-dashboard",
+   "type": "Page"
+  },
+  {
    "color": "Grey",
    "doc_view": "",
    "label": "Procurement Register",
    "link_to": "Procurement Register",
    "type": "Report"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "Aqiq Dashboard Settings",
+   "link_to": "Aqiq Dashboard Settings",
+   "type": "DocType"
   }
  ],
  "title": "Aqiq Dashboards"

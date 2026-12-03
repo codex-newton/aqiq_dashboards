@@ -34,7 +34,7 @@ TRANSFER_PURPOSES = ("Material Transfer", "Material Transfer for Manufacture", "
 
 @frappe.whitelist()
 def get_dashboard_data(company, from_date, to_date, period="Monthly", warehouse=None, item_group=None, refresh=0, **kwargs):
-	v = check_access("Stock Ledger Entry", company, warehouse=("Warehouse", warehouse), item_group=("Item Group", item_group))
+	v = check_access("Stock Ledger Entry", company, dashboard="stock", warehouse=("Warehouse", warehouse), item_group=("Item Group", item_group))
 	from_date, to_date, period = parse_range(from_date, to_date, period)
 	f = frappe._dict(company=company, warehouse=v.warehouse, item_group=v.item_group, from_date=from_date, to_date=to_date)
 	return cached("stock", dict(f, period=period), lambda: build(f, period), refresh)

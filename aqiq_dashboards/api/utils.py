@@ -23,6 +23,26 @@ TOP_N = 10
 CACHE_TTL = 300  # seconds
 
 
+# One role per dashboard; Executive Dashboard opens every dashboard.
+EXECUTIVE_ROLE = "Executive Dashboard"
+DASHBOARD_ROLES = {
+	"executive": EXECUTIVE_ROLE,
+	"sales": "Sales Dashboard",
+	"procurement": "Procurement Dashboard",
+	"stock": "Stock Dashboard",
+	"accounting": "Accounts Dashboard",
+	"admin": "Admin Dashboard",
+}
+
+
+def dashboard_roles(name):
+	return sorted({DASHBOARD_ROLES[name], EXECUTIVE_ROLE, "System Manager"})
+
+
+def require_dashboard(name):
+	frappe.only_for(dashboard_roles(name))
+
+
 def allowed_values(link_doctype, for_doctype):
 	"""Values of `link_doctype` the session user is limited to by User Permissions when
 	reading `for_doctype`, or None when unrestricted (tree descendants are included)."""
@@ -33,11 +53,15 @@ def allowed_values(link_doctype, for_doctype):
 	return values or None
 
 
-def check_access(doctype, company=None, **links):
-	"""Doctype read access plus User Permissions on Company and on each filter in `links`
-	(filter name -> (link doctype, value)). Returns the filter values to use: a restricted
-	user's blank filter becomes their single allowed value, or they must pick one."""
-	if not frappe.has_permission(doctype, "read"):
+def check_access(doctype, company=None, dashboard=None, **links):
+	"""Access plus User Permissions on Company and on each filter in `links` (filter name ->
+	(link doctype, value)). A dashboard is opened by its dashboard role (or Executive Dashboard);
+	anything else (the Procurement Register report) needs read access to `doctype`. Returns the
+	filter values to use: a restricted user's blank filter becomes their single allowed value,
+	or they must pick one."""
+	if dashboard:
+		require_dashboard(dashboard)
+	elif not frappe.has_permission(doctype, "read"):
 		frappe.throw(_("Not permitted to view {0} data").format(_(doctype)), frappe.PermissionError)
 
 	if not company:

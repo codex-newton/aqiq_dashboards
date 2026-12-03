@@ -1,0 +1,61 @@
+{
+ "actions": [],
+ "creation": "2026-12-03 13:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "account",
+  "user",
+  "float_amount",
+  "alert_below"
+ ],
+ "fields": [
+  {
+   "columns": 3,
+   "fieldname": "account",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Account",
+   "options": "Account",
+   "reqd": 1
+  },
+  {
+   "columns": 3,
+   "description": "Leave blank to show this account to everyone with the Admin Dashboard role. A user with rows of their own sees only those accounts.",
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Only for User",
+   "options": "User"
+  },
+  {
+   "columns": 2,
+   "description": "The amount this account is topped up to. Used to show how much of the float is spent.",
+   "fieldname": "float_amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Float (Imprest)"
+  },
+  {
+   "columns": 2,
+   "description": "Flag the account on the dashboard when its balance falls below this amount.",
+   "fieldname": "alert_below",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Alert Below"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-03 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Aqiq Dashboards",
+ "name": "Aqiq Dashboard Account",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

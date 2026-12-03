@@ -7,5 +7,9 @@ app_license = "mit"
 
 required_apps = ["frappe/erpnext"]
 
+# dashboard roles (Executive Dashboard, Sales Dashboard, ...)
+after_install = "aqiq_dashboards.setup.after_install"
+after_migrate = ["aqiq_dashboards.setup.after_migrate"]
+
 # No app_include_js / app_include_css: like the harvesting dashboard, every page ships its
 # own .js and .css with the page (generated from page_src/ by build_pages.py).

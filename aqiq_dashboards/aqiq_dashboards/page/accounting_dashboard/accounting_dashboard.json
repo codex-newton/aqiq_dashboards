@@ -5,7 +5,7 @@
  "doctype": "Page",
  "icon": "accounting",
  "idx": 0,
- "modified": "2026-09-27 00:00:00.000000",
+ "modified": "2026-12-03 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Aqiq Dashboards",
  "name": "accounting-dashboard",
@@ -13,10 +13,10 @@
  "page_name": "accounting-dashboard",
  "roles": [
   {
-   "role": "Accounts User"
+   "role": "Accounts Dashboard"
   },
   {
-   "role": "Accounts Manager"
+   "role": "Executive Dashboard"
   },
   {
    "role": "System Manager"

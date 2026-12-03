@@ -38,7 +38,7 @@ REGISTER_PREVIEW = 15
 
 @frappe.whitelist()
 def get_dashboard_data(company, from_date, to_date, period="Monthly", supplier=None, item_group=None, refresh=0, **kwargs):
-	v = check_access("Purchase Invoice", company, supplier=("Supplier", supplier), item_group=("Item Group", item_group))
+	v = check_access("Purchase Invoice", company, dashboard="procurement", supplier=("Supplier", supplier), item_group=("Item Group", item_group))
 	from_date, to_date, period = parse_range(from_date, to_date, period)
 	f = frappe._dict(company=company, from_date=from_date, to_date=to_date, supplier=v.supplier, item_group=v.item_group)
 	return cached("procurement", dict(f, period=period), lambda: build(f, period), refresh)

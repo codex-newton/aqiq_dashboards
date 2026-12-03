@@ -16,6 +16,7 @@ from aqiq_dashboards.api.utils import (
 	allowed_values,
 	cached,
 	check_unrestricted,
+	require_dashboard,
 	company_currency,
 	fold_trend,
 	parse_range,
@@ -25,13 +26,12 @@ from aqiq_dashboards.api.utils import (
 )
 
 TOP = 5
-EXECUTIVE_ROLES = ("System Manager", "Accounts Manager", "Sales Manager", "Purchase Manager", "Stock Manager")
 
 
 @frappe.whitelist()
 def get_dashboard_data(company, from_date, to_date, period="Monthly", refresh=0, **kwargs):
 	# a cross-module view: limited to manager roles rather than per-doctype read access
-	frappe.only_for(EXECUTIVE_ROLES)
+	require_dashboard("executive")
 	if not company:
 		frappe.throw(_("Company is required"))
 	companies = allowed_values("Company", "GL Entry")

@@ -5,7 +5,7 @@
  "doctype": "Page",
  "icon": "sell",
  "idx": 0,
- "modified": "2026-09-27 00:00:00.000000",
+ "modified": "2026-12-03 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Aqiq Dashboards",
  "name": "sales-dashboard",
@@ -13,16 +13,10 @@
  "page_name": "sales-dashboard",
  "roles": [
   {
-   "role": "Sales User"
+   "role": "Executive Dashboard"
   },
   {
-   "role": "Sales Manager"
-  },
-  {
-   "role": "Accounts User"
-  },
-  {
-   "role": "Accounts Manager"
+   "role": "Sales Dashboard"
   },
   {
    "role": "System Manager"

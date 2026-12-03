@@ -1,0 +1,63 @@
+{
+ "actions": [],
+ "creation": "2026-12-03 13:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "admin_section",
+  "petty_cash_help",
+  "petty_cash_accounts"
+ ],
+ "fields": [
+  {
+   "fieldname": "admin_section",
+   "fieldtype": "Section Break",
+   "label": "Admin Dashboard"
+  },
+  {
+   "fieldname": "petty_cash_help",
+   "fieldtype": "HTML",
+   "options": "<p class=\"text-muted small\">Petty cash and other accounts shown on the <b>Admin Dashboard</b>. Users with the Executive Dashboard or System Manager role see every account listed here.</p>"
+  },
+  {
+   "fieldname": "petty_cash_accounts",
+   "fieldtype": "Table",
+   "label": "Petty Cash Accounts",
+   "options": "Aqiq Dashboard Account"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-03 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Aqiq Dashboards",
+ "name": "Aqiq Dashboard Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "Accounts Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
