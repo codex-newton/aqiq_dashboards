@@ -23,9 +23,52 @@ TOP_N = 10
 CACHE_TTL = 300  # seconds
 
 
-def check_access(doctype):
+def allowed_values(link_doctype, for_doctype):
+	"""Values of `link_doctype` the session user is limited to by User Permissions when
+	reading `for_doctype`, or None when unrestricted (tree descendants are included)."""
+	from frappe.core.doctype.user_permission.user_permission import get_user_permissions
+
+	rows = get_user_permissions(frappe.session.user).get(link_doctype) or []
+	values = [r.doc for r in rows if not r.applicable_for or r.applicable_for == for_doctype]
+	return values or None
+
+
+def check_access(doctype, company=None, **links):
+	"""Doctype read access plus User Permissions on Company and on each filter in `links`
+	(filter name -> (link doctype, value)). Returns the filter values to use: a restricted
+	user's blank filter becomes their single allowed value, or they must pick one."""
 	if not frappe.has_permission(doctype, "read"):
 		frappe.throw(_("Not permitted to view {0} data").format(_(doctype)), frappe.PermissionError)
+
+	if not company:
+		frappe.throw(_("Company is required"))
+	companies = allowed_values("Company", doctype)
+	if companies and company not in companies:
+		frappe.throw(_("Not permitted to view data for company {0}").format(company), frappe.PermissionError)
+
+	resolved = {}
+	for key, (link_doctype, value) in links.items():
+		allowed = allowed_values(link_doctype, doctype)
+		if allowed:
+			if value and value not in allowed:
+				frappe.throw(_("Not permitted to view data for {0} {1}").format(_(link_doctype), value), frappe.PermissionError)
+			if not value:
+				if len(allowed) > 1:
+					frappe.throw(_("Select a {0}: your access is limited to specific ones").format(_(link_doctype)))
+				value = allowed[0]
+		resolved[key] = value or None
+	return frappe._dict(resolved)
+
+
+def check_unrestricted(*pairs):
+	"""Company-wide dashboards list every party and warehouse, so users limited to specific
+	ones by User Permissions may not open them. `pairs` are (link doctype, for doctype)."""
+	for link_doctype, for_doctype in pairs:
+		if allowed_values(link_doctype, for_doctype):
+			frappe.throw(
+				_("This dashboard covers the whole company and your access is limited to specific {0} records").format(_(link_doctype)),
+				frappe.PermissionError,
+			)
 
 
 def cached(name, filters, builder, refresh=False):

@@ -20,6 +20,7 @@ from aqiq_dashboards.api.utils import (
 	TOP_N,
 	cached,
 	check_access,
+	check_unrestricted,
 	company_currency,
 	fold_trend,
 	parse_range,
@@ -40,7 +41,9 @@ AGING = (
 
 @frappe.whitelist()
 def get_dashboard_data(company, from_date, to_date, period="Monthly", refresh=0, **kwargs):
-	check_access("GL Entry")
+	check_access("GL Entry", company)
+	# lists every debtor and creditor
+	check_unrestricted(("Customer", "GL Entry"), ("Supplier", "GL Entry"))
 	from_date, to_date, period = parse_range(from_date, to_date, period)
 	f = frappe._dict(company=company, from_date=from_date, to_date=to_date)
 	return cached("accounting", dict(f, period=period), lambda: build(f, period), refresh)

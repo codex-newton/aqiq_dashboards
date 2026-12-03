@@ -38,6 +38,17 @@ def validate_filters(filters):
 	if getdate(filters.from_date) > getdate(filters.to_date):
 		frappe.throw(_("From Date cannot be after To Date"))
 
+	# Script reports bypass User Permissions: apply Company / Supplier / Item Group limits
+	from aqiq_dashboards.api.utils import check_access
+
+	v = check_access(
+		"Purchase Invoice",
+		filters.company,
+		supplier=("Supplier", filters.get("supplier")),
+		item_group=("Item Group", filters.get("item_group")),
+	)
+	filters.supplier, filters.item_group = v.supplier, v.item_group
+
 
 def get_columns():
 	return [

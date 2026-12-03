@@ -38,9 +38,9 @@ COST_CENTER = "COALESCE(NULLIF(sii.cost_center, ''), si.cost_center)"
 
 @frappe.whitelist()
 def get_dashboard_data(company, from_date, to_date, period="Monthly", customer=None, item_group=None, refresh=0, **kwargs):
-	check_access("Sales Invoice")
+	v = check_access("Sales Invoice", company, customer=("Customer", customer), item_group=("Item Group", item_group))
 	from_date, to_date, period = parse_range(from_date, to_date, period)
-	f = frappe._dict(company=company, from_date=from_date, to_date=to_date, customer=customer, item_group=item_group)
+	f = frappe._dict(company=company, from_date=from_date, to_date=to_date, customer=v.customer, item_group=v.item_group)
 	return cached("sales", dict(f, period=period), lambda: build(f, period), refresh)
 
 

@@ -13,7 +13,9 @@ from frappe.utils import add_days, flt, nowdate
 
 from aqiq_dashboards.api import accounting, procurement, sales, stock
 from aqiq_dashboards.api.utils import (
+	allowed_values,
 	cached,
+	check_unrestricted,
 	company_currency,
 	fold_trend,
 	parse_range,
@@ -30,6 +32,13 @@ EXECUTIVE_ROLES = ("System Manager", "Accounts Manager", "Sales Manager", "Purch
 def get_dashboard_data(company, from_date, to_date, period="Monthly", refresh=0, **kwargs):
 	# a cross-module view: limited to manager roles rather than per-doctype read access
 	frappe.only_for(EXECUTIVE_ROLES)
+	if not company:
+		frappe.throw(_("Company is required"))
+	companies = allowed_values("Company", "GL Entry")
+	if companies and company not in companies:
+		frappe.throw(_("Not permitted to view data for company {0}").format(company), frappe.PermissionError)
+	# a whole-company view: lists every debtor, creditor and warehouse
+	check_unrestricted(("Customer", "Sales Invoice"), ("Supplier", "Purchase Invoice"), ("Warehouse", "Stock Ledger Entry"))
 	from_date, to_date, period = parse_range(from_date, to_date, period)
 	f = frappe._dict(company=company, from_date=from_date, to_date=to_date,
 		customer=None, supplier=None, item_group=None, warehouse=None)
